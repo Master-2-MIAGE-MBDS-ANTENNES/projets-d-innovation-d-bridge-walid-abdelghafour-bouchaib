@@ -14,7 +14,6 @@ namespace DeepBridgeWindowsApp
 {
     public partial class RenderDicomForm : Form
     {
-        // Composants principaux
         private Dicom3D render;
         private readonly DicomMetadata dicom;
         private readonly DicomDisplayManager ddm;
@@ -23,8 +22,9 @@ namespace DeepBridgeWindowsApp
         private Label progressLabel;
         private Label controlsHelpLabel;
         private Label controlsLabel;
+        private Panel leftPanel;
+        private Panel viewportHost;
 
-        // Propriétés de la caméra
         private Vector3 cameraPosition = new Vector3(0, 0, 3f);
         private Vector3 cameraTarget = Vector3.Zero;
         private Vector3 cameraUp = Vector3.UnitY;
@@ -32,31 +32,28 @@ namespace DeepBridgeWindowsApp
         private float rotationY = 0;
         private float zoom = 3.0f;
 
-        // Contrôles de la souris
         private Point lastMousePos;
         private bool isMouseDown = false;
 
-        // Contrôles clavier
         private readonly float moveSpeed = 0.1f;
         private readonly HashSet<Keys> pressedKeys = new HashSet<Keys>();
         private System.Windows.Forms.Timer moveTimer;
 
-        // Contrôles des couches
         private TrackBar frontClipTrackBar;
         private TrackBar backClipTrackBar;
         private Label frontClipLabel;
         private Label backClipLabel;
 
-        // Slice Button
+        private TrackBar densityTrackBar;
+        private Label densityLabel;
+
         private Button sliceButton;
         private PictureBox slicePreview;
         private NumericUpDown slicePosition;
         private CheckBox checkBox;
 
-        // Slice indicator
         private int[] sliceIndicatorVBO;
         private readonly float[] sliceIndicatorVertices = {
-            // Front face vertices
             0f, 0.5f, 0.5f,
             0f, -0.5f, 0.5f,
             0f, -0.5f, -0.5f,
@@ -64,7 +61,6 @@ namespace DeepBridgeWindowsApp
         };
         private int sliceWidth;
 
-        // Shaders
         private int shaderProgram;
         private int ColorShaderProgram;
         private const string vertexShaderSource = @"
@@ -85,8 +81,10 @@ namespace DeepBridgeWindowsApp
         #version 330 core
         in vec3 vertexColor;
         out vec4 FragColor;
+        uniform float densityThreshold;
         void main()
         {
+            if (vertexColor.r < densityThreshold) discard;
             FragColor = vec4(vertexColor, 1.0);
         }";
 
@@ -117,65 +115,93 @@ namespace DeepBridgeWindowsApp
 
         private void InitializeComponents()
         {
-            this.Size = new Size(1424, 768);
-            this.Text = "DICOM Render";
+            UiTheme.ConfigureForm(this);
+            Size = new Size(1480, 860);
+            MinimumSize = new Size(1100, 700);
+            StartPosition = FormStartPosition.CenterParent;
+            BackColor = UiTheme.Canvas;
+            Text = "DeepBridge — Reconstruction 3D";
 
             InitializeLeftPanel();
             InitializeGLControl();
+
+            var rootLayout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 1,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty,
+                BackColor = UiTheme.Canvas
+            };
+            rootLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 272));
+            rootLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            rootLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            viewportHost = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty,
+                BackColor = UiTheme.Canvas
+            };
+            viewportHost.Controls.Add(gl);
+            viewportHost.Controls.Add(slicePreview);
+
+            rootLayout.Controls.Add(leftPanel, 0, 0);
+            rootLayout.Controls.Add(viewportHost, 1, 0);
+            Controls.Add(rootLayout);
+
             InitializeProgressBar();
-            this.Controls.Add(gl);
+            progressBar.BringToFront();
+            progressLabel.BringToFront();
         }
 
         private void InitializeLeftPanel()
         {
-            var leftPanel = new Panel
+            leftPanel = new Panel
             {
-                Dock = DockStyle.Left,
-                Width = 200,
-                Padding = new Padding(5, 5, 5, 10),
-                BackColor = Color.FromArgb(40, 40, 40)
+                Dock = DockStyle.Fill,
+                Padding = new Padding(18, 18, 18, 16),
+                BackColor = UiTheme.Navy,
+                Margin = Padding.Empty
             };
 
-            // Créer un FlowLayoutPanel pour organiser les contrôles verticalement
             var flowPanel = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.TopDown,
-                //AutoSize = true,
-                Width = 200,
-                WrapContents = false
+                Width = 236,
+                WrapContents = false,
+                AutoScroll = true,
+                BackColor = Color.Transparent,
+                Padding = new Padding(0, 0, 8, 12),
+                Margin = Padding.Empty
             };
 
-            // Label des contrôles
             controlsLabel = new Label
             {
                 AutoSize = true,
-                ForeColor = Color.White,
-                Font = new Font(Font.FontFamily, 9),
-                Text = "Contrôles:\n\n" +
-                       "ZQSD/WASD :\nDéplacement\n\n" +
-                       "E/C :\nMonter/Descendre\n\n" +
-                       "Souris :\nRotation\n\n" +
-                       "Molette :\nZoom\n\n" +
-                       "R :\nRéinitialiser la vue\n\n"
+                ForeColor = UiTheme.TextMutedOnDark,
+                Font = UiTheme.Font(8.75f),
+                MaximumSize = new Size(210, 0),
+                Margin = new Padding(0, 0, 0, 18),
+                Text = "RECONSTRUCTION 3D\n\n" +
+                       "Navigation\n" +
+                       "ZQSD / WASD   Déplacement\n" +
+                       "E / C                 Monter / descendre\n" +
+                       "Souris              Rotation\n" +
+                       "Molette             Zoom\n" +
+                       "R                       Réinitialiser la vue"
             };
 
-            // Panel pour les contrôles de découpage
-            var clipPanel = new Panel
-            {
-                Dock = DockStyle.Fill,
-                BackColor = Color.FromArgb(40, 40, 40),
-                Width = 200,
-                //Margin = new Padding(5)
-            };
-
-            // Label pour le titre des trackbars
             var clipLabel = new Label
             {
-                Text = "Contrôles de découpage:",
-                ForeColor = Color.White,
+                Text = "PLANS DE COUPE",
+                ForeColor = UiTheme.Accent,
+                Font = UiTheme.Font(8f, FontStyle.Bold),
                 AutoSize = true,
-                Location = new Point(5, 5)
+                Margin = new Padding(0, 0, 0, 6)
             };
 
             frontClipTrackBar = new TrackBar
@@ -184,7 +210,10 @@ namespace DeepBridgeWindowsApp
                 Maximum = ddm.GetTotalSlices() - 1,
                 Value = 0,
                 Location = new Point(10, 25),
-                Width = 180
+                Width = 210,
+                TickStyle = TickStyle.None,
+                BackColor = UiTheme.Navy,
+                Margin = new Padding(0, 0, 0, 2)
             };
             frontClipTrackBar.ValueChanged += ClipTrackBar_ValueChanged;
 
@@ -194,94 +223,155 @@ namespace DeepBridgeWindowsApp
                 Maximum = ddm.GetTotalSlices() - 1,
                 Value = 0,
                 Location = new Point(10, 65),
-                Width = 180
+                Width = 210,
+                TickStyle = TickStyle.None,
+                BackColor = UiTheme.Navy,
+                Margin = new Padding(0, 0, 0, 10)
             };
             backClipTrackBar.ValueChanged += ClipTrackBar_ValueChanged;
 
-            // Labels pour les trackbars
             frontClipLabel = new Label
             {
                 Text = "Couches avant: 0",
-                ForeColor = Color.White,
+                ForeColor = UiTheme.TextOnDark,
+                Font = UiTheme.Font(8.5f),
                 AutoSize = true,
-                Location = new Point(10, 45)
+                Margin = new Padding(0, 0, 0, 0)
             };
 
             backClipLabel = new Label
             {
                 Text = "Couches arrière: 0",
-                ForeColor = Color.White,
+                ForeColor = UiTheme.TextOnDark,
+                Font = UiTheme.Font(8.5f),
                 AutoSize = true,
-                Location = new Point(10, 85)
+                Margin = new Padding(0, 0, 0, 0)
             };
 
-            // Ajouter les contrôles au FlowLayoutPanel
+            densityLabel = new Label
+            {
+                Text = "Seuil de densité (15%)",
+                ForeColor = UiTheme.TextOnDark,
+                Font = UiTheme.Font(8.5f, FontStyle.Bold),
+                AutoSize = true,
+                Margin = new Padding(0, 10, 0, 2)
+            };
+
+            densityTrackBar = new TrackBar
+            {
+                Minimum = 5,
+                Maximum = 100,
+                Value = 15,
+                Width = 210,
+                TickStyle = TickStyle.None,
+                BackColor = UiTheme.Navy,
+                Margin = new Padding(0, 0, 0, 10)
+            };
+            densityTrackBar.ValueChanged += (s, e) => 
+            {
+                densityLabel.Text = $"Seuil de densité ({densityTrackBar.Value}%)";
+                gl.Invalidate();
+            };
+
             checkBox = new CheckBox
             {
-                Text = "Show Extract Position",
-                ForeColor = Color.White,
+                Text = "Afficher le plan d'extraction",
+                ForeColor = UiTheme.TextOnDark,
+                Font = UiTheme.Font(8.75f),
                 AutoSize = true,
-                Checked = false
+                Checked = false,
+                FlatStyle = FlatStyle.Flat,
+                Margin = new Padding(0, 4, 0, 10)
             };
             checkBox.CheckedChanged += (s, e) => gl.Invalidate();
 
             slicePosition = new NumericUpDown
             {
-                Minimum = 0,                  // First pixel row
-                Maximum = sliceWidth - 1,     // Last pixel row
-                Value = sliceWidth / 2,       // Start at middle
+                Minimum = 0,
+                Maximum = sliceWidth - 1,
+                Value = sliceWidth / 2,
+                Width = 210,
+                BackColor = UiTheme.NavyRaised,
+                ForeColor = UiTheme.TextOnDark,
+                BorderStyle = BorderStyle.FixedSingle,
+                Margin = new Padding(0, 0, 0, 10)
             };
             slicePosition.ValueChanged += (s, e) => gl.Invalidate();
 
-            // Label to show slice position
             var slicePositionLabel = new Label
             {
-                Text = "Slice Position",
-                ForeColor = Color.White,
-                AutoSize = true
+                Text = "Position de la coupe",
+                ForeColor = UiTheme.TextOnDark,
+                Font = UiTheme.Font(8.5f, FontStyle.Bold),
+                AutoSize = true,
+                Margin = new Padding(0, 2, 0, 4)
             };
 
-            // Add slice button
             sliceButton = new Button
             {
-                Dock = DockStyle.Bottom,
-                Text = "Extract Slice",
-                AutoSize = true,
-                ForeColor = Color.White
+                Dock = DockStyle.Fill,
+                Text = "Extraire la coupe",
+                AutoSize = false,
+                Height = 44,
+                Margin = Padding.Empty
             };
+            UiTheme.StyleButton(sliceButton);
             sliceButton.Click += SliceButton_Click;
 
-            //clipPanel.Controls.AddRange(new Control[] {
-            //    clipLabel,
-            //    frontClipTrackBar,
-            //    backClipTrackBar,
-            //    frontClipLabel,
-            //    backClipLabel,
-            //});
-
-            // Add preview PictureBox for the slice
             slicePreview = new PictureBox
             {
                 SizeMode = PictureBoxSizeMode.Zoom,
-                BorderStyle = BorderStyle.FixedSingle,
+                BorderStyle = BorderStyle.None,
+                BackColor = UiTheme.Canvas,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Visible = false  // Hide initially
+                Visible = false
             };
 
-            this.Controls.Add(slicePreview);
-
-            // Ajouter les contrôles au FlowLayoutPanel
             flowPanel.Controls.Add(controlsLabel);
-            //flowPanel.Controls.Add(clipPanel);
-            //flowPanel.Controls.Add(sliceButton);
+            flowPanel.Controls.Add(clipLabel);
+            flowPanel.Controls.Add(frontClipLabel);
+            flowPanel.Controls.Add(frontClipTrackBar);
+            flowPanel.Controls.Add(backClipLabel);
+            flowPanel.Controls.Add(backClipTrackBar);
+            flowPanel.Controls.Add(new Label
+            {
+                Text = "AFFICHAGE DU VOLUME",
+                ForeColor = UiTheme.Accent,
+                Font = UiTheme.Font(8f, FontStyle.Bold),
+                AutoSize = true,
+                Margin = new Padding(0, 8, 0, 6)
+            });
+            flowPanel.Controls.Add(densityLabel);
+            flowPanel.Controls.Add(densityTrackBar);
             flowPanel.Controls.Add(checkBox);
             flowPanel.Controls.Add(slicePositionLabel);
             flowPanel.Controls.Add(slicePosition);
 
-            // Ajouter le FlowLayoutPanel au panel gauche
-            leftPanel.Controls.Add(flowPanel);
-            leftPanel.Controls.Add(sliceButton);
-            this.Controls.Add(leftPanel);
+            var buttonHost = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Color.Transparent,
+                Padding = new Padding(0, 12, 0, 4),
+                Margin = Padding.Empty
+            };
+            buttonHost.Controls.Add(sliceButton);
+
+            var sidebarLayout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                BackColor = Color.Transparent,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty
+            };
+            sidebarLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            sidebarLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            sidebarLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
+            sidebarLayout.Controls.Add(flowPanel, 0, 0);
+            sidebarLayout.Controls.Add(buttonHost, 0, 1);
+
+            leftPanel.Controls.Add(sidebarLayout);
         }
 
         private void InitializeGLControl()
@@ -307,23 +397,28 @@ namespace DeepBridgeWindowsApp
 
             progressLabel = new Label
             {
-                AutoSize = true,
                 Width = 300,
+                Height = 30,
                 TextAlign = ContentAlignment.MiddleCenter,
-                Visible = false
+                Visible = false,
+                BackColor = UiTheme.CanvasRaised,
+                ForeColor = UiTheme.TextOnDark,
+                Font = UiTheme.Font(9f, FontStyle.Bold)
             };
 
-            progressBar.Location = new Point(
-                (this.ClientSize.Width - progressBar.Width) / 2,
-                (this.ClientSize.Height - progressBar.Height) / 2
-            );
-            progressLabel.Location = new Point(
-                (this.ClientSize.Width - progressLabel.Width) / 2,
-                progressBar.Location.Y - 25
-            );
+            void PositionProgressOverlay()
+            {
+                progressBar.Location = new Point(
+                    Math.Max(0, (viewportHost.ClientSize.Width - progressBar.Width) / 2),
+                    Math.Max(40, (viewportHost.ClientSize.Height - progressBar.Height) / 2));
+                progressLabel.Location = new Point(progressBar.Left, progressBar.Top - progressLabel.Height - 8);
+            }
 
-            this.Controls.Add(progressBar);
-            this.Controls.Add(progressLabel);
+            PositionProgressOverlay();
+            viewportHost.Resize += (sender, e) => PositionProgressOverlay();
+
+            viewportHost.Controls.Add(progressBar);
+            viewportHost.Controls.Add(progressLabel);
         }
 
         private void InitializeKeyboardControls()
@@ -335,16 +430,14 @@ namespace DeepBridgeWindowsApp
 
             moveTimer = new System.Windows.Forms.Timer
             {
-                Interval = 16 // ~60 FPS
+                Interval = 16
             };
             moveTimer.Tick += MoveTimer_Tick;
             moveTimer.Start();
         }
 
-
         private void ClipTrackBar_ValueChanged(object sender, EventArgs e)
         {
-            // Vérifier que les valeurs sont valides
             if (frontClipTrackBar.Value + backClipTrackBar.Value >= ddm.GetTotalSlices())
             {
                 if (sender == frontClipTrackBar)
@@ -389,7 +482,7 @@ namespace DeepBridgeWindowsApp
             using (SaveFileDialog saveDialog = new SaveFileDialog())
             {
                 saveDialog.Filter = "PNG Image|*.png|JPEG Image|*.jpg|Bitmap Image|*.bmp";
-                saveDialog.Title = "Save Slice Image";
+                saveDialog.Title = "Enregistrer l'image de coupe";
                 saveDialog.DefaultExt = "png";
 
                 if (saveDialog.ShowDialog() == DialogResult.OK)
@@ -400,7 +493,8 @@ namespace DeepBridgeWindowsApp
                     }
                     catch (Exception ex)
                     {
-                        MessageBox.Show($"Error saving slice: {ex.Message}");
+                        MessageBox.Show($"Impossible d'enregistrer la coupe : {ex.Message}",
+                            "Enregistrement", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     }
                 }
             }
@@ -412,12 +506,10 @@ namespace DeepBridgeWindowsApp
             {
                 try
                 {
-                    // Disable button while processing
                     sliceButton.Enabled = false;
-                    sliceButton.Text = "Processing...";
+                    sliceButton.Text = "Extraction en cours…";
                     Cursor = Cursors.WaitCursor;
 
-                    // Convert pixel position to normalized coordinate for ExtractSlice
                     float normalizedPos = ((float)slicePosition.Value / (sliceWidth - 1)) - 0.5f;
 
                     Console.WriteLine($"Extracting slice at pixel row: {slicePosition.Value} (normalized: {normalizedPos})");
@@ -425,7 +517,6 @@ namespace DeepBridgeWindowsApp
 
                     if (slice != null)
                     {
-                        // If there's an existing image, dispose it
                         if (slicePreview.Image != null)
                         {
                             var oldImage = slicePreview.Image;
@@ -434,40 +525,51 @@ namespace DeepBridgeWindowsApp
                         }
 
                         var rotatedSlice = RotateImage(slice);
-                        //slice.Dispose(); // Dispose the original slice
+                        slice.Dispose();
 
-                        slicePreview.Width = rotatedSlice.Width + 10;
-                        slicePreview.Height = rotatedSlice.Height + 10;
+                        int maxPreviewWidth = Math.Min(420, Math.Max(240, viewportHost.ClientSize.Width / 3));
+                        int maxPreviewHeight = Math.Min(420, Math.Max(200, viewportHost.ClientSize.Height / 2));
+                        float previewScale = Math.Min(
+                            (float)maxPreviewWidth / rotatedSlice.Width,
+                            (float)maxPreviewHeight / rotatedSlice.Height);
+                        previewScale = Math.Min(1f, previewScale);
+                        slicePreview.Width = Math.Max(180, (int)(rotatedSlice.Width * previewScale)) + 12;
+                        slicePreview.Height = Math.Max(140, (int)(rotatedSlice.Height * previewScale)) + 12;
                         slicePreview.Location = new Point(
-                            this.ClientSize.Width - slicePreview.Width - 10,
-                            10
+                            viewportHost.ClientSize.Width - slicePreview.Width - 18,
+                            18
                         );
 
-                        // Set the new image and show the preview
                         slicePreview.Image = rotatedSlice;
                         slicePreview.Visible = true;
+                        slicePreview.BringToFront();
 
-                        // Optional: Add a save button or right-click menu
+                        slicePreview.ContextMenuStrip?.Dispose();
                         var saveMenu = new ContextMenuStrip();
-                        var saveItem = new ToolStripMenuItem("Save Slice...");
-                        saveItem.Click += (s, args) => SaveSlice(slice);
+                        var saveItem = new ToolStripMenuItem("Enregistrer la coupe…");
+                        saveItem.Click += (s, args) =>
+                        {
+                            if (slicePreview.Image is Bitmap currentPreview)
+                                SaveSlice(currentPreview);
+                        };
                         saveMenu.Items.Add(saveItem);
                         slicePreview.ContextMenuStrip = saveMenu;
                     }
                     else
                     {
-                        MessageBox.Show("Failed to extract slice. No points found at the specified position.");
+                        MessageBox.Show("Aucun point n'a été trouvé à la position sélectionnée.",
+                            "Extraction", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     }
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show($"Error extracting slice: {ex.Message}");
+                    MessageBox.Show($"Impossible d'extraire la coupe : {ex.Message}",
+                        "Extraction", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
                 finally
                 {
-                    // Re-enable button and restore cursor
                     sliceButton.Enabled = true;
-                    sliceButton.Text = "Extract Slice";
+                    sliceButton.Text = "Extraire la coupe";
                     Cursor = Cursors.Default;
                 }
             }
@@ -477,6 +579,8 @@ namespace DeepBridgeWindowsApp
         {
             Console.WriteLine("Loading 3D render...");
             ShowProgress(true);
+
+            ddm.PauseCleanup();
 
             try
             {
@@ -494,23 +598,28 @@ namespace DeepBridgeWindowsApp
                     {
                         InitializeShaders();
                         render.InitializeGL();
+                        gl.Paint += GLControl_Paint;
                         ShowProgress(false);
                         gl.Invalidate();
                         gl.Focus();
                     });
-                    gl.Paint += GLControl_Paint;
                 });
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Error initializing 3D render: {ex.Message}");
+                MessageBox.Show($"Impossible d'initialiser le rendu 3D : {ex.Message}",
+                    "Rendu 3D", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                ddm.ResumeCleanup();
             }
         }
 
         private void InitializeOpenGL()
         {
             gl.MakeCurrent();
-            GL.ClearColor(Color.Black);
+            GL.ClearColor(UiTheme.Canvas);
             GL.Enable(EnableCap.DepthTest);
             GL.Enable(EnableCap.Texture2D);
         }
@@ -523,6 +632,8 @@ namespace DeepBridgeWindowsApp
             {
                 progressBar.Value = 0;
                 progressBar.Maximum = 100;
+                progressBar.BringToFront();
+                progressLabel.BringToFront();
             }
         }
 
@@ -531,11 +642,9 @@ namespace DeepBridgeWindowsApp
             this.Invoke((MethodInvoker)delegate
             {
                 progressBar.Value = (int)progress.Percentage;
-                progressLabel.Text = $"{progress.CurrentStep} - {progress.CurrentValue} of {progress.TotalValue} slices ({progress.Percentage:F1}%)";
+                progressLabel.Text = $"{progress.CurrentStep} — {progress.CurrentValue}/{progress.TotalValue} coupes ({progress.Percentage:F1} %)";
             });
         }
-
-        #region Keyboard Controls
 
         private void RenderDicomForm_KeyDown(object sender, KeyEventArgs e)
         {
@@ -554,7 +663,6 @@ namespace DeepBridgeWindowsApp
             Vector3 right = Vector3.Cross(cameraUp, viewDir).Normalized();
             Vector3 up = Vector3.Cross(viewDir, right);
 
-            // Déplacement avant/arrière (Z/S)
             if (pressedKeys.Contains(Keys.Z) || pressedKeys.Contains(Keys.W))
             {
                 cameraPosition += viewDir * moveSpeed;
@@ -568,7 +676,6 @@ namespace DeepBridgeWindowsApp
                 moved = true;
             }
 
-            // Déplacement gauche/droite (Q/D)
             if (pressedKeys.Contains(Keys.Q) || pressedKeys.Contains(Keys.A))
             {
                 cameraPosition += right * moveSpeed;
@@ -582,7 +689,6 @@ namespace DeepBridgeWindowsApp
                 moved = true;
             }
 
-            // Déplacement haut/bas (E/C)
             if (pressedKeys.Contains(Keys.E))
             {
                 cameraPosition += up * moveSpeed;
@@ -596,7 +702,6 @@ namespace DeepBridgeWindowsApp
                 moved = true;
             }
 
-            // Reset position (R)
             if (pressedKeys.Contains(Keys.R))
             {
                 ResetCamera();
@@ -618,10 +723,6 @@ namespace DeepBridgeWindowsApp
             rotationY = 0;
             zoom = 3.0f;
         }
-
-        #endregion
-
-        #region Mouse Controls
 
         private void GL_MouseDown(object sender, MouseEventArgs e)
         {
@@ -666,10 +767,6 @@ namespace DeepBridgeWindowsApp
             cameraPosition = cameraTarget + zoomDir * zoomFactor;
             gl.Invalidate();
         }
-
-        #endregion
-
-        #region OpenGL Rendering
 
         private void InitializeShaders()
         {
@@ -720,10 +817,14 @@ namespace DeepBridgeWindowsApp
             int modelLoc = GL.GetUniformLocation(shaderProgram, "model");
             int viewLoc = GL.GetUniformLocation(shaderProgram, "view");
             int projLoc = GL.GetUniformLocation(shaderProgram, "projection");
+            int densityLoc = GL.GetUniformLocation(shaderProgram, "densityThreshold");
 
             GL.UniformMatrix4(modelLoc, false, ref model);
             GL.UniformMatrix4(viewLoc, false, ref view);
             GL.UniformMatrix4(projLoc, false, ref projection);
+            
+            float densityVal = densityTrackBar != null ? densityTrackBar.Value / 100f : 0.15f;
+            GL.Uniform1(densityLoc, densityVal);
 
             render.Render(shaderProgram, model, view, projection);
             
@@ -740,23 +841,20 @@ namespace DeepBridgeWindowsApp
             GL.UniformMatrix4(GL.GetUniformLocation(ColorShaderProgram, "model"), false, ref model);
             GL.UniformMatrix4(GL.GetUniformLocation(ColorShaderProgram, "view"), false, ref view);
             GL.UniformMatrix4(GL.GetUniformLocation(ColorShaderProgram, "projection"), false, ref projection);
-            GL.Uniform3(GL.GetUniformLocation(ColorShaderProgram, "color"), 1.0f, 0.0f, 0.0f); // Red color
+            GL.Uniform3(GL.GetUniformLocation(ColorShaderProgram, "color"), 1.0f, 0.0f, 0.0f);
 
             GL.Begin(PrimitiveType.Lines);
 
-            // Bottom face
             GL.Vertex3(-0.5f, -0.5f, -0.5f); GL.Vertex3(0.5f, -0.5f, -0.5f);
             GL.Vertex3(0.5f, -0.5f, -0.5f); GL.Vertex3(0.5f, -0.5f, 0.5f);
             GL.Vertex3(0.5f, -0.5f, 0.5f); GL.Vertex3(-0.5f, -0.5f, 0.5f);
             GL.Vertex3(-0.5f, -0.5f, 0.5f); GL.Vertex3(-0.5f, -0.5f, -0.5f);
 
-            // Top face
             GL.Vertex3(-0.5f, 0.5f, -0.5f); GL.Vertex3(0.5f, 0.5f, -0.5f);
             GL.Vertex3(0.5f, 0.5f, -0.5f); GL.Vertex3(0.5f, 0.5f, 0.5f);
             GL.Vertex3(0.5f, 0.5f, 0.5f); GL.Vertex3(-0.5f, 0.5f, 0.5f);
             GL.Vertex3(-0.5f, 0.5f, 0.5f); GL.Vertex3(-0.5f, 0.5f, -0.5f);
 
-            // Vertical edges
             GL.Vertex3(-0.5f, -0.5f, -0.5f); GL.Vertex3(-0.5f, 0.5f, -0.5f);
             GL.Vertex3(0.5f, -0.5f, -0.5f); GL.Vertex3(0.5f, 0.5f, -0.5f);
             GL.Vertex3(0.5f, -0.5f, 0.5f); GL.Vertex3(0.5f, 0.5f, 0.5f);
@@ -772,23 +870,18 @@ namespace DeepBridgeWindowsApp
 
             GL.UseProgram(ColorShaderProgram);
 
-            // Convert pixel position to normalized coordinate for rendering
             float normalizedPos = ((float)slicePosition.Value / (sliceWidth - 1)) - 0.5f;
 
-            // Create slice position matrix
             Matrix4 sliceModel = model * Matrix4.CreateTranslation(normalizedPos, 0, 0);
 
-            // Set uniforms
             GL.UniformMatrix4(GL.GetUniformLocation(ColorShaderProgram, "model"), false, ref sliceModel);
             GL.UniformMatrix4(GL.GetUniformLocation(ColorShaderProgram, "view"), false, ref view);
             GL.UniformMatrix4(GL.GetUniformLocation(ColorShaderProgram, "projection"), false, ref projection);
 
-            // Set color to semi-transparent red
             GL.Enable(EnableCap.Blend);
             GL.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
             GL.Uniform3(GL.GetUniformLocation(ColorShaderProgram, "color"), 1.0f, 0.0f, 0.0f);
 
-            // Draw the quad
             GL.Begin(PrimitiveType.Quads);
             for (int i = 0; i < sliceIndicatorVertices.Length; i += 3)
             {
@@ -811,6 +904,5 @@ namespace DeepBridgeWindowsApp
             gl.MakeCurrent();
             GL.Viewport(0, 0, gl.ClientSize.Width, gl.ClientSize.Height);
         }
-        #endregion
     }
 }

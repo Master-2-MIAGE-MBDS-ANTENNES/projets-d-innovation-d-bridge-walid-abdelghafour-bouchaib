@@ -1,4 +1,4 @@
-import os
+﻿import os
 import numpy as np
 import cv2
 import matplotlib.pyplot as plt
@@ -11,19 +11,16 @@ from sklearn.model_selection import train_test_split
 import argparse
 import glob
 
-# Configuration
 BASE_DIR = "/Users/moneillon/Programmes/TPI-RQCL-DeepBridge/IACarotideU-Net/imagesdata"
 IMAGE_DIR = os.path.join(BASE_DIR, "images")
 MASK_DIR = os.path.join(BASE_DIR, "corrected_masks")
 OUTPUT_DIR = os.path.join(BASE_DIR, "predictions")
 MODEL_PATH = os.path.join(BASE_DIR, "carotide_detector_v2.h5")
-TEST_DIR = os.path.join(BASE_DIR, "test_images")  # Dossier pour les images de test
+TEST_DIR = os.path.join(BASE_DIR, "test_images")
 
-# Créer les répertoires s'ils n'existent pas
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 os.makedirs(TEST_DIR, exist_ok=True)
 
-# Paramètres
 IMG_WIDTH = 256
 IMG_HEIGHT = 256
 IMG_CHANNELS = 1
@@ -32,35 +29,26 @@ EPOCHS = 30
 THRESHOLD = 0.5
 CLASS_WEIGHT = 70.0
 
-# Fonction de perte personnalisée compatible avec différentes versions de TensorFlow
 def weighted_binary_crossentropy(y_true, y_pred):
-    # Poids pour les pixels positifs (carotides)
     pos_weight = CLASS_WEIGHT
     
-    # Calculer BCE manuellement pour éviter les problèmes de version
     epsilon = tf.keras.backend.epsilon()
     y_pred = tf.clip_by_value(y_pred, epsilon, 1.0 - epsilon)
     bce = -(y_true * tf.math.log(y_pred) + (1.0 - y_true) * tf.math.log(1.0 - y_pred))
     
-    # Appliquer les poids
     weighted_bce = bce * (y_true * pos_weight + (1.0 - y_true))
     
-    # Retourner la moyenne
     return tf.reduce_mean(weighted_bce)
 
-# Fonction Dice comme métrique
 def dice_coefficient(y_true, y_pred, smooth=1.0):
     y_true_f = tf.cast(tf.keras.backend.flatten(y_true), tf.float32)
     y_pred_f = tf.keras.backend.flatten(y_pred)
     intersection = tf.keras.backend.sum(y_true_f * y_pred_f)
     return (2. * intersection + smooth) / (tf.keras.backend.sum(y_true_f) + tf.keras.backend.sum(y_pred_f) + smooth)
 
-# Fonction pour créer le modèle
 def create_unet_model():
-    # Définir l'entrée
     inputs = Input((IMG_HEIGHT, IMG_WIDTH, IMG_CHANNELS), name='input_layer')
     
-    # Encodeur
     c1 = Conv2D(32, (3, 3), activation='relu', kernel_initializer='he_normal', padding='same')(inputs)
     c1 = Dropout(0.1)(c1)
     c1 = Conv2D(32, (3, 3), activation='relu', kernel_initializer='he_normal', padding='same')(c1)
@@ -76,12 +64,10 @@ def create_unet_model():
     c3 = Conv2D(128, (3, 3), activation='relu', kernel_initializer='he_normal', padding='same')(c3)
     p3 = MaxPooling2D((2, 2))(c3)
     
-    # Pont
     c4 = Conv2D(256, (3, 3), activation='relu', kernel_initializer='he_normal', padding='same')(p3)
     c4 = Dropout(0.2)(c4)
     c4 = Conv2D(256, (3, 3), activation='relu', kernel_initializer='he_normal', padding='same')(c4)
     
-    # Décodeur
     u5 = UpSampling2D((2, 2))(c4)
     u5 = concatenate([u5, c3])
     c5 = Conv2D(128, (3, 3), activation='relu', kernel_initializer='he_normal', padding='same')(u5)
@@ -100,12 +86,10 @@ def create_unet_model():
     c7 = Dropout(0.1)(c7)
     c7 = Conv2D(32, (3, 3), activation='relu', kernel_initializer='he_normal', padding='same')(c7)
     
-    # Couche de sortie
     outputs = Conv2D(1, (1, 1), activation='sigmoid')(c7)
     
     model = Model(inputs=inputs, outputs=outputs)
     
-    # Compiler avec la fonction de perte corrigée
     model.compile(
         optimizer=Adam(learning_rate=0.0001),
         loss=weighted_binary_crossentropy,
@@ -114,32 +98,26 @@ def create_unet_model():
     
     return model
 
-# Fonction pour charger et prétraiter les données
 def load_data():
     print("Chargement des données...")
     
-    # Lister tous les fichiers d'images
     image_files = [f for f in os.listdir(IMAGE_DIR) if f.endswith('.png')]
     
-    # Trouver les paires image-masque valides
     valid_pairs = []
     
     for img_file in image_files:
-        # Extraire le numéro de l'image
         img_num = img_file.replace('carotide', '').replace('.png', '')
         
-        # Vérifier différentes possibilités de noms de masque
         possible_mask_names = [
-            f"carotide{img_num}_mask_mask.png",  # Double "_mask" possible dans certains fichiers
-            f"carotide{img_num}_mask.png"        # Format standard
+            f"carotide{img_num}_mask_mask.png",
+            f"carotide{img_num}_mask.png"
         ]
         
         for mask_file in possible_mask_names:
             mask_path = os.path.join(MASK_DIR, mask_file)
             if os.path.exists(mask_path):
-                # Vérifier si le masque contient des pixels blancs (carotides)
                 mask = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
-                if mask is not None and np.sum(mask) > 0:  # Le masque contient des pixels blancs
+                if mask is not None and np.sum(mask) > 0:
                     valid_pairs.append((img_file, mask_file))
                     print(f"Paire valide trouvée: {img_file} - {mask_file}")
                     break
@@ -151,24 +129,20 @@ def load_data():
     if len(valid_pairs) == 0:
         raise ValueError("Aucune paire image-masque valide trouvée. Vérifiez vos masques!")
     
-    # Charger les images et masques valides
     X_data = []
     Y_masks = []
     
     for img_file, mask_file in valid_pairs:
-        # Charger l'image
         img_path = os.path.join(IMAGE_DIR, img_file)
         img = cv2.imread(img_path, cv2.IMREAD_GRAYSCALE)
         img = cv2.resize(img, (IMG_WIDTH, IMG_HEIGHT))
-        img = img / 255.0  # Normalisation
+        img = img / 255.0
         
-        # Charger le masque
         mask_path = os.path.join(MASK_DIR, mask_file)
         mask = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
         mask = cv2.resize(mask, (IMG_WIDTH, IMG_HEIGHT))
-        mask = (mask > 127).astype(np.float32)  # Binarisation stricte
+        mask = (mask > 127).astype(np.float32)
         
-        # Afficher des statistiques sur le masque
         white_pixels = np.sum(mask)
         total_pixels = IMG_HEIGHT * IMG_WIDTH
         percentage = (white_pixels / total_pixels) * 100
@@ -177,7 +151,6 @@ def load_data():
         X_data.append(img)
         Y_masks.append(mask)
     
-    # Calculer le poids de classe
     if Y_masks:
         total_white_pixels = sum(np.sum(mask) for mask in Y_masks)
         total_pixels = len(Y_masks) * IMG_HEIGHT * IMG_WIDTH
@@ -185,9 +158,8 @@ def load_data():
         print(f"Ratio de déséquilibre des classes (noir/blanc): {ratio:.2f}")
         print(f"Poids de classe recommandé: {ratio:.2f}")
         global CLASS_WEIGHT
-        CLASS_WEIGHT = min(max(ratio, 10), 100)  # Limiter le poids entre 10 et 100
+        CLASS_WEIGHT = min(max(ratio, 10), 100)
     
-    # Convertir en arrays numpy
     X_data = np.array(X_data).reshape(-1, IMG_HEIGHT, IMG_WIDTH, 1)
     Y_masks = np.array(Y_masks).reshape(-1, IMG_HEIGHT, IMG_WIDTH, 1)
     
@@ -196,30 +168,24 @@ def load_data():
     
     return X_data, Y_masks, valid_pairs
 
-# Fonction pour augmenter les données
 def augment_data(X_train, Y_train, num_augmentations=15):
     print("Augmentation des données...")
     
     X_augmented = []
     Y_augmented = []
     
-    # Ajouter les images originales
     X_augmented.extend(X_train)
     Y_augmented.extend(Y_train)
     
-    # Pour chaque image et masque
     for i in range(len(X_train)):
         image = X_train[i].reshape(IMG_HEIGHT, IMG_WIDTH)
         mask = Y_train[i].reshape(IMG_HEIGHT, IMG_WIDTH)
         
-        # Vérifier que le masque contient des carotides
         if np.sum(mask) < 10:
             print(f"ATTENTION: Masque #{i} presque vide, ignoré pour l'augmentation")
             continue
         
-        # Créer plusieurs versions augmentées
         for j in range(num_augmentations):
-            # 1. Rotation légère (±20°) pour préserver la forme des carotides
             angle = np.random.uniform(-20, 20)
             M = cv2.getRotationMatrix2D((IMG_WIDTH//2, IMG_HEIGHT//2), angle, 1)
             
@@ -239,29 +205,25 @@ def augment_data(X_train, Y_train, num_augmentations=15):
                 borderMode=cv2.BORDER_REFLECT
             )
             
-            # 2. Flip horizontal (50% de probabilité)
             if np.random.random() > 0.5:
                 rotated_image = cv2.flip(rotated_image, 1)
                 rotated_mask = cv2.flip(rotated_mask, 1)
             
-            # 3. Ajustements de contraste et luminosité légers
-            alpha = 1.0 + np.random.uniform(-0.2, 0.2)  # Contraste
-            beta = np.random.uniform(-0.1, 0.1)  # Luminosité
+            alpha = 1.0 + np.random.uniform(-0.2, 0.2)
+            beta = np.random.uniform(-0.1, 0.1)
             adjusted_image = np.clip(rotated_image * alpha + beta, 0, 1)
             
-            # 4. Zoom léger aléatoire (90-110%)
             if np.random.random() > 0.5:
                 zoom_factor = np.random.uniform(0.9, 1.1)
                 h, w = rotated_image.shape
                 h_new, w_new = int(zoom_factor * h), int(zoom_factor * w)
                 
-                # Calculer les coordonnées pour le recadrage
                 h_start = max(0, (h_new - h) // 2)
                 w_start = max(0, (w_new - w) // 2)
                 h_end = min(h_new, h_start + h)
                 w_end = min(w_new, w_start + w)
                 
-                if zoom_factor > 1:  # Zoom out
+                if zoom_factor > 1:
                     adjusted_image = cv2.resize(adjusted_image, (w_new, h_new))
                     adjusted_image = adjusted_image[h_start:h_end, w_start:w_end]
                     adjusted_image = cv2.resize(adjusted_image, (w, h))
@@ -269,8 +231,7 @@ def augment_data(X_train, Y_train, num_augmentations=15):
                     rotated_mask = cv2.resize(rotated_mask, (w_new, h_new), interpolation=cv2.INTER_NEAREST)
                     rotated_mask = rotated_mask[h_start:h_end, w_start:w_end]
                     rotated_mask = cv2.resize(rotated_mask, (w, h), interpolation=cv2.INTER_NEAREST)
-                else:  # Zoom in
-                    # Calculer les coordonnées pour le recadrage
+                else:
                     h_start = max(0, (h - h_new) // 2)
                     w_start = max(0, (w - w_new) // 2)
                     h_end = min(h, h_start + h_new)
@@ -282,56 +243,44 @@ def augment_data(X_train, Y_train, num_augmentations=15):
                     rotated_mask = rotated_mask[h_start:h_end, w_start:w_end]
                     rotated_mask = cv2.resize(rotated_mask, (w, h), interpolation=cv2.INTER_NEAREST)
             
-            # S'assurer que le masque reste binaire
             rotated_mask = (rotated_mask > 0.5).astype(np.float32)
             
-            # 5. Vérifier que les carotides sont encore présentes dans le masque
-            if np.sum(rotated_mask) > 10:  # Au moins 10 pixels blancs
-                # Ajouter à nos ensembles augmentés
+            if np.sum(rotated_mask) > 10:
                 X_augmented.append(adjusted_image.reshape(IMG_HEIGHT, IMG_WIDTH, 1))
                 Y_augmented.append(rotated_mask.reshape(IMG_HEIGHT, IMG_WIDTH, 1))
     
-    # Convertir en arrays numpy
     X_augmented = np.array(X_augmented)
     Y_augmented = np.array(Y_augmented)
     
     print(f"Données après augmentation: {X_augmented.shape}")
     return X_augmented, Y_augmented
 
-# Fonction pour visualiser les prédictions
 def visualize_results(image, true_mask=None, pred_mask=None, title="", output_path=None):
     if true_mask is not None:
-        # Mode avec masque réel (validation)
         plt.figure(figsize=(12, 4))
         
-        # Image originale
         plt.subplot(1, 3, 1)
         plt.imshow(image.reshape(IMG_HEIGHT, IMG_WIDTH), cmap='gray')
         plt.title('Image originale')
         plt.axis('off')
         
-        # Masque réel
         plt.subplot(1, 3, 2)
         plt.imshow(true_mask.reshape(IMG_HEIGHT, IMG_WIDTH), cmap='viridis')
         plt.title('Masque réel')
         plt.axis('off')
         
-        # Masque prédit
         plt.subplot(1, 3, 3)
         plt.imshow(pred_mask.reshape(IMG_HEIGHT, IMG_WIDTH), cmap='viridis')
         plt.title(f'Masque prédit ({title})')
         plt.axis('off')
     else:
-        # Mode prédiction seulement (test)
         plt.figure(figsize=(8, 4))
         
-        # Image originale
         plt.subplot(1, 2, 1)
         plt.imshow(image.reshape(IMG_HEIGHT, IMG_WIDTH), cmap='gray')
         plt.title('Image originale')
         plt.axis('off')
         
-        # Masque prédit
         plt.subplot(1, 2, 2)
         plt.imshow(pred_mask.reshape(IMG_HEIGHT, IMG_WIDTH), cmap='viridis')
         plt.title(f'Masque prédit ({title})')
@@ -345,25 +294,20 @@ def visualize_results(image, true_mask=None, pred_mask=None, title="", output_pa
     else:
         plt.show()
 
-# Fonction pour superposer un masque sur une image
 def overlay_mask(image, mask, alpha=0.7):
-    # Convertir l'image en RGB
     if len(image.shape) == 2 or image.shape[2] == 1:
         image_rgb = cv2.cvtColor((image * 255).astype(np.uint8).reshape(IMG_HEIGHT, IMG_WIDTH), cv2.COLOR_GRAY2RGB)
     else:
         image_rgb = (image * 255).astype(np.uint8)
     
-    # Créer une superposition rouge pour les carotides
     overlay = image_rgb.copy()
     binary_mask = (mask > THRESHOLD).astype(np.uint8)
     
-    # Assurer que le masque a la bonne forme
     if len(binary_mask.shape) == 3 and binary_mask.shape[2] == 1:
         binary_mask = binary_mask.reshape(IMG_HEIGHT, IMG_WIDTH)
     
-    overlay[binary_mask > 0] = [255, 0, 0]  # Rouge
+    overlay[binary_mask > 0] = [255, 0, 0]
     
-    # Mélanger l'image originale et la superposition
     blended = cv2.addWeighted(image_rgb, 1 - alpha, overlay, alpha, 0)
     
     return blended
@@ -372,51 +316,26 @@ def save_prediction_overlay(image, pred_mask, filename):
     overlay = overlay_mask(image, pred_mask)
     cv2.imwrite(filename, cv2.cvtColor(overlay, cv2.COLOR_RGB2BGR))
 
-# ====================== NOUVELLES FONCTIONS POUR LE TEST ======================
-
 def preprocess_image(image_path):
-    """
-    Prétraite une image pour la prédiction
-    
-    Args:
-        image_path: Chemin vers l'image à prétraiter
-        
-    Returns:
-        L'image prétraitée, redimensionnée et normalisée
-    """
-    # Charger l'image
     image = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)
     
     if image is None:
         print(f"Erreur: Impossible de charger l'image {image_path}")
         return None
     
-    # Redimensionner
     image = cv2.resize(image, (IMG_WIDTH, IMG_HEIGHT))
     
-    # Normaliser
     image = image / 255.0
     
-    # Amélioration du contraste (CLAHE)
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
     image = clahe.apply((image * 255).astype(np.uint8)) / 255.0
     
     return image
 
 def load_trained_model(model_path):
-    """
-    Charge un modèle pré-entraîné
-    
-    Args:
-        model_path: Chemin vers le fichier du modèle (.h5)
-        
-    Returns:
-        Le modèle chargé
-    """
     print(f"Chargement du modèle {model_path}...")
     
     try:
-        # Charger le modèle avec les fonctions personnalisées
         model = load_model(model_path, custom_objects={
             'weighted_binary_crossentropy': weighted_binary_crossentropy,
             'dice_coefficient': dice_coefficient
@@ -426,7 +345,6 @@ def load_trained_model(model_path):
     except Exception as e:
         print(f"Erreur lors du chargement du modèle: {e}")
         
-        # Essayer une autre méthode de chargement si la première échoue
         try:
             model = load_model(model_path, compile=False)
             model.compile(
@@ -441,62 +359,35 @@ def load_trained_model(model_path):
             return None
 
 def predict_on_image(model, image_path, output_dir):
-    """
-    Fait une prédiction sur une seule image
-    
-    Args:
-        model: Modèle pré-entraîné
-        image_path: Chemin vers l'image à prédire
-        output_dir: Répertoire où sauvegarder les résultats
-    """
-    # Créer le répertoire de sortie s'il n'existe pas
     os.makedirs(output_dir, exist_ok=True)
     
-    # Prétraiter l'image
     image = preprocess_image(image_path)
     
     if image is None:
         return
     
-    # Préparer l'image pour la prédiction
     input_image = image.reshape(1, IMG_HEIGHT, IMG_WIDTH, 1)
     
-    # Faire la prédiction
     prediction = model.predict(input_image)[0]
     
-    # Binariser la prédiction
     binary_pred = (prediction > THRESHOLD).astype(np.uint8)
     
-    # Extraire le nom de base du fichier
     base_name = os.path.splitext(os.path.basename(image_path))[0]
     
-    # Sauvegarder le masque prédit
     mask_path = os.path.join(output_dir, f"{base_name}_mask.png")
     cv2.imwrite(mask_path, binary_pred.reshape(IMG_HEIGHT, IMG_WIDTH) * 255)
     
-    # Sauvegarder l'overlay
     overlay_path = os.path.join(output_dir, f"{base_name}_overlay.png")
     save_prediction_overlay(image, binary_pred, overlay_path)
     
-    # Visualiser les résultats
     visualization_path = os.path.join(output_dir, f"{base_name}_visualization.png")
     visualize_results(image, None, binary_pred, f"Seuil: {THRESHOLD}", visualization_path)
     
     print(f"Prédiction pour {os.path.basename(image_path)} sauvegardée dans {output_dir}")
 
 def predict_on_directory(model, input_dir, output_dir):
-    """
-    Fait des prédictions sur toutes les images d'un répertoire
-    
-    Args:
-        model: Modèle pré-entraîné
-        input_dir: Répertoire contenant les images à prédire
-        output_dir: Répertoire où sauvegarder les résultats
-    """
-    # Créer le répertoire de sortie s'il n'existe pas
     os.makedirs(output_dir, exist_ok=True)
     
-    # Lister toutes les images du répertoire
     image_extensions = ['*.jpg', '*.jpeg', '*.png', '*.tif', '*.tiff', '*.bmp']
     image_paths = []
     for ext in image_extensions:
@@ -509,7 +400,6 @@ def predict_on_directory(model, input_dir, output_dir):
     
     print(f"Traitement de {len(image_paths)} images...")
     
-    # Faire les prédictions sur chaque image
     for i, image_path in enumerate(image_paths):
         print(f"[{i+1}/{len(image_paths)}] Traitement de {os.path.basename(image_path)}...")
         predict_on_image(model, image_path, output_dir)
@@ -517,41 +407,27 @@ def predict_on_directory(model, input_dir, output_dir):
     print(f"Toutes les prédictions ont été sauvegardées dans {output_dir}")
 
 def test_mode(model_path=MODEL_PATH, test_dir=TEST_DIR):
-    """
-    Mode test : utilise un modèle pré-entraîné pour faire des prédictions
-    
-    Args:
-        model_path: Chemin vers le fichier du modèle (.h5)
-        test_dir: Répertoire contenant les images de test
-    """
     print("=== MODE TEST ===")
     
-    # Vérifier que le modèle existe
     if not os.path.exists(model_path):
         print(f"Erreur: Le modèle {model_path} n'existe pas.")
         return
     
-    # Vérifier que le répertoire de test existe
     if not os.path.exists(test_dir):
         print(f"Erreur: Le répertoire de test {test_dir} n'existe pas.")
         return
     
-    # Charger le modèle
     model = load_trained_model(model_path)
     
     if model is None:
         return
     
-    # Créer un répertoire pour les résultats
     test_output_dir = os.path.join(OUTPUT_DIR, "test_results")
     os.makedirs(test_output_dir, exist_ok=True)
     
-    # Faire des prédictions sur toutes les images du répertoire de test
     predict_on_directory(model, test_dir, test_output_dir)
 
-# Fonction principale
 def main():
-    # Analyser les arguments de ligne de commande
     parser = argparse.ArgumentParser(description='Entraîner ou tester un modèle de détection de carotides')
     parser.add_argument('--mode', type=str, default='train', choices=['train', 'test'], help='Mode: train ou test')
     parser.add_argument('--model', type=str, default=MODEL_PATH, help='Chemin vers le modèle pré-entraîné (pour le mode test)')
@@ -560,35 +436,27 @@ def main():
     args = parser.parse_args()
     
     if args.mode == 'test':
-        # Mode test
         test_mode(args.model, args.test_dir)
     else:
-        # Mode entraînement
-        # 1. Charger les données
         try:
             X_data, Y_masks, valid_pairs = load_data()
         except ValueError as e:
             print(f"ERREUR: {e}")
             return
         
-        # 2. Diviser en ensembles d'entraînement et de validation
         X_train, X_val, Y_train, Y_val = train_test_split(X_data, Y_masks, test_size=0.2, random_state=42)
         
-        # 3. Augmenter les données d'entraînement
         X_augmented, Y_augmented = augment_data(X_train, Y_train, num_augmentations=15)
         
-        # 4. Créer et entraîner le modèle
         model = create_unet_model()
         print(model.summary())
         
-        # Callbacks pour l'entraînement
         callbacks = [
             ModelCheckpoint(MODEL_PATH, verbose=1, save_best_only=True, monitor='val_dice_coefficient', mode='max'),
             EarlyStopping(patience=20, verbose=1, monitor='val_dice_coefficient', mode='max', restore_best_weights=True),
             ReduceLROnPlateau(factor=0.5, patience=8, min_lr=1e-6, verbose=1, monitor='val_dice_coefficient', mode='max')
         ]
         
-        # Entraîner le modèle
         print("Début de l'entraînement...")
         print(f"Poids de classe utilisé pour les carotides: {CLASS_WEIGHT}")
         
@@ -600,7 +468,6 @@ def main():
             callbacks=callbacks
         )
         
-        # 5. Visualiser l'historique d'entraînement
         plt.figure(figsize=(15, 5))
         
         plt.subplot(1, 3, 1)
@@ -627,26 +494,21 @@ def main():
         plt.tight_layout()
         plt.savefig(os.path.join(BASE_DIR, 'training_history_v2.png'))
         
-        # 6. Évaluer le modèle
         print("Évaluation du modèle...")
         evaluation = model.evaluate(X_val, Y_val)
         metrics = model.metrics_names
         for i, metric in enumerate(metrics):
             print(f"{metric}: {evaluation[i]}")
         
-        # 7. Prédire sur l'ensemble de validation
         print("Génération des prédictions de validation...")
         Y_pred_val = model.predict(X_val)
         
-        # 8. Visualiser quelques résultats
         os.makedirs(os.path.join(BASE_DIR, 'validation_results_v2'), exist_ok=True)
         
         num_samples = min(5, len(X_val))
         for i in range(num_samples):
-            # Prédire le masque
             binary_pred = (Y_pred_val[i] > THRESHOLD).astype(np.uint8)
             
-            # Visualiser
             visualize_results(
                 X_val[i],
                 Y_val[i],
@@ -655,7 +517,6 @@ def main():
                 os.path.join(BASE_DIR, f'validation_results_v2/sample_{i}.png')
             )
             
-            # Sauvegarder avec superposition
             save_prediction_overlay(
                 X_val[i],
                 binary_pred,

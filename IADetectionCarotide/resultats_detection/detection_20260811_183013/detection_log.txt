@@ -1,0 +1,8 @@
+2026-08-11 18:30:19,202 - INFO - Traités: 0 fichiers
+2026-08-11 18:30:20,256 - INFO - 
+Traitement terminé!
+2026-08-11 18:30:20,256 - INFO - Fichiers traités: 0
+2026-08-11 18:30:20,257 - INFO - Erreurs: 0
+2026-08-11 18:30:20,257 - INFO - Détections uniques: 0
+2026-08-11 18:30:20,258 - INFO - Détections doubles: 0
+2026-08-11 18:30:20,258 - INFO - Résultats sauvegardés dans: resultats_detection\detection_20260811_183013

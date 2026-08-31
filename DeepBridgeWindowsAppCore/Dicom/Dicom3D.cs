@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Linq;
-using System.Reflection;
-using System.Security.Policy;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -39,10 +37,9 @@ namespace DeepBridgeWindowsApp.Dicom
         private int totalSlices;
         private int currentVisibleIndices;
 
-        // Slicing
         private readonly Dictionary<Vector3, Vector3> pointColors = new Dictionary<Vector3, Vector3>();
-        private int sliceWidth;  // Original slice width
-        private int sliceHeight; // Original slice height
+        private int sliceWidth;
+        private int sliceHeight;
 
         public Dicom3D(DicomDisplayManager ddm, Action<ProcessingProgress> progressCallback = null)
         {
@@ -54,29 +51,27 @@ namespace DeepBridgeWindowsApp.Dicom
 
         private void ProcessSlices(DicomDisplayManager ddm)
         {
-            // Get pixel spacing (in mm)
             var pixelSpacing = ddm.GetSlice(0).PixelSpacing;
             float pixelSpacingX = (float)pixelSpacing;
             float pixelSpacingY = (float)pixelSpacing;
 
-            // Get physical dimensions of a slice in mm
             var firstSlice = ddm.GetCurrentSliceImage();
             float physicalWidth = firstSlice.Width * pixelSpacingX;
             float physicalHeight = firstSlice.Height * pixelSpacingY;
 
-            // Get z-axis physical dimensions
             float firstSliceLocation = (float)ddm.GetSlice(0).SliceLocation;
             float lastSliceLocation = (float)ddm.GetSlice(ddm.GetTotalSlices() - 1).SliceLocation;
             float totalPhysicalDepth = Math.Abs(lastSliceLocation - firstSliceLocation);
             float sliceThickness = (float)ddm.GetSlice(0).SliceThickness;
 
-            // Calculate scaling factors
+            if (totalPhysicalDepth < 1e-6f)
+                totalPhysicalDepth = ddm.GetTotalSlices() * Math.Max(sliceThickness, 1.0f);
+
             float maxDimension = Math.Max(Math.Max(physicalWidth, physicalHeight), totalPhysicalDepth);
             float scaleX = physicalWidth / maxDimension;
             float scaleY = physicalHeight / maxDimension;
             float scaleZ = totalPhysicalDepth / maxDimension;
 
-            // Store Slicing dimensions
             sliceWidth = firstSlice.Width;
             sliceHeight = firstSlice.Height;
             totalSlices = ddm.GetTotalSlices();
@@ -96,11 +91,28 @@ namespace DeepBridgeWindowsApp.Dicom
                 var localColors = new List<Vector3>();
                 var localIndices = new List<int>();
 
-                ddm.SetSliceIndex(z);
-                var slice = ddm.GetCurrentSliceImage();
+                Bitmap slice = null;
+                try
+                {
+                var sliceMetadata = ddm.GetSlice(z);
+
+                if (sliceMetadata == null || sliceMetadata.Rows <= 0 || sliceMetadata.Columns <= 0)
+                {
+                    Console.WriteLine($"Skipping slice {z}: invalid metadata (Rows={sliceMetadata?.Rows}, Columns={sliceMetadata?.Columns})");
+                    return;
+                }
+
+                slice = DicomImageProcessor.ConvertToBitmap(sliceMetadata);
+
+                if (slice == null || slice.Width <= 0 || slice.Height <= 0)
+                {
+                    Console.WriteLine($"Skipping slice {z}: bitmap conversion failed");
+                    slice?.Dispose();
+                    return;
+                }
+
                 float currentSliceLocation = (float)ddm.GetSlice(z).SliceLocation;
 
-                // Calculate z position with more explicit steps
                 float normalizedZ = ((currentSliceLocation - firstSliceLocation) / totalPhysicalDepth) - 0.5f;
                 float finalZ = normalizedZ * scaleZ;
 
@@ -124,7 +136,7 @@ namespace DeepBridgeWindowsApp.Dicom
 
                             float intensity = (r * 0.299f + g * 0.587f + b * 0.114f) / 255f;
 
-                            if (intensity > 0.15f)
+                            if (intensity > 0.05f)
                             {
                                 float physicalX = (x * pixelSpacingX);
                                 float physicalY = (y * pixelSpacingY);
@@ -161,19 +173,31 @@ namespace DeepBridgeWindowsApp.Dicom
                 }
 
                 slice.Dispose();
-                Interlocked.Increment(ref completedSlices);
-                progress.CurrentValue = completedSlices;
-                progressCallback?.Invoke(progress);
+                slice = null;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Error processing slice {z}: {ex.Message}");
+                    slice?.Dispose();
+                }
+                finally
+                {
+                    int completed = Interlocked.Increment(ref completedSlices);
+                    progressCallback?.Invoke(new ProcessingProgress
+                    {
+                        CurrentStep = "Processing DICOM slices",
+                        CurrentValue = completed,
+                        TotalValue = ddm.GetTotalSlices()
+                    });
+                }
             });
         }
 
         public Bitmap ExtractSlice(float xPosition)
         {
-            // Convert normalized xPosition (-0.5 to 0.5) to slice width space (0 to sliceWidth)
             float pixelPos = (xPosition + 0.5f) * sliceWidth;
             int nearestPixelRow = (int)Math.Round(pixelPos);
 
-            // Clamp to valid range
             nearestPixelRow = Math.Max(0, Math.Min(nearestPixelRow, sliceWidth - 1));
 
             Console.WriteLine($"Extracting slice at pixel row: {nearestPixelRow}");
@@ -188,10 +212,8 @@ namespace DeepBridgeWindowsApp.Dicom
             {
                 byte* ptr = (byte*)bitmapData.Scan0;
 
-                // Create a buffer to collect intensities for each position
                 var intensityBuffer = new Dictionary<(int y, int z), List<float>>();
 
-                // Collect all points that match our exact x-coordinate
                 foreach (var point in pointColors)
                 {
                     float pointPixelX = (point.Key.X + 0.5f) * sliceWidth;
@@ -199,7 +221,6 @@ namespace DeepBridgeWindowsApp.Dicom
 
                     if (pointRow == nearestPixelRow)
                     {
-                        // Convert normalized coordinates to image space
                         int y = (int)Math.Round((point.Key.Y + 0.5f) * (sliceHeight - 1));
                         int z = (int)Math.Round((point.Key.Z + 0.5f) * (totalSlices - 1));
 
@@ -215,7 +236,6 @@ namespace DeepBridgeWindowsApp.Dicom
                     }
                 }
 
-                // Fill the bitmap
                 for (int y = 0; y < sliceHeight; y++)
                 {
                     for (int z = 0; z < totalSlices; z++)
@@ -225,15 +245,14 @@ namespace DeepBridgeWindowsApp.Dicom
 
                         if (intensityBuffer.TryGetValue((y, z), out var intensities))
                         {
-                            // If we have multiple values for this position, take their average
                             float avgIntensity = intensities.Average();
                             value = (byte)(avgIntensity * 255);
                         }
 
-                        ptr[offset] = value;     // B
-                        ptr[offset + 1] = value; // G
-                        ptr[offset + 2] = value; // R
-                        ptr[offset + 3] = 255;   // A
+                        ptr[offset] = value;
+                        ptr[offset + 1] = value;
+                        ptr[offset + 2] = value;
+                        ptr[offset + 3] = 255;
                     }
                 }
             }
@@ -277,7 +296,7 @@ namespace DeepBridgeWindowsApp.Dicom
             for (int i = 0; i < indices.Count; i++)
             {
                 int vertexIndex = indices[i];
-                float zPos = vertices[vertexIndex].Z + 0.5f; // Ajuster pour le décalage de -0.5f
+                float zPos = vertices[vertexIndex].Z + 0.5f;
                 int slice = (int)(zPos * totalSlices);
 
                 if (slice >= frontClip && slice <= (totalSlices - backClip - 1))
@@ -329,7 +348,7 @@ namespace DeepBridgeWindowsApp.Dicom
 
             GL.PointSize(2.0f);
             GL.BindVertexArray(vertexArrayObject);
-            GL.DrawElements(PrimitiveType.Points, indices.Count, DrawElementsType.UnsignedInt, 0);
+            GL.DrawElements(PrimitiveType.Points, currentVisibleIndices, DrawElementsType.UnsignedInt, 0);
         }
 
         public void Dispose()

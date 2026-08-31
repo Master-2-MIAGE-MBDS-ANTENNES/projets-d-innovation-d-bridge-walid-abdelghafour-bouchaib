@@ -16,28 +16,52 @@ namespace DeepBridgeWindowsApp.DICOM
     public class DicomReader : IDisposable
     {
         private readonly string directoryPath;
+        private readonly string[] selectedFiles;
+        public string DirectoryPath => directoryPath;
         public DicomMetadata[] Slices { get; private set; }
         public DicomMetadata GlobalView { get; private set; }
         
-        // Maximum number of slices to load at once to avoid memory overflow
         private const int BATCH_LOAD_SIZE = 10;
 
         public DicomReader(string directoryPath)
         {
-            this.directoryPath = directoryPath;
+            if (string.IsNullOrWhiteSpace(directoryPath))
+                throw new ArgumentException("Le dossier DICOM est obligatoire.", nameof(directoryPath));
+
+            this.directoryPath = Path.GetFullPath(directoryPath);
+        }
+
+        public DicomReader(IEnumerable<string> filePaths, string sourceDirectory)
+        {
+            if (filePaths == null)
+                throw new ArgumentNullException(nameof(filePaths));
+
+            selectedFiles = filePaths
+                .Where(path => !string.IsNullOrWhiteSpace(path))
+                .Select(Path.GetFullPath)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            if (selectedFiles.Length == 0)
+                throw new FileNotFoundException("Aucun fichier DICOM valide n'a été fourni.");
+
+            directoryPath = !string.IsNullOrWhiteSpace(sourceDirectory)
+                ? Path.GetFullPath(sourceDirectory)
+                : Path.GetDirectoryName(selectedFiles[0]) ?? string.Empty;
         }
 
         private string[] GetValidatedDicomFiles()
         {
-            var dicomFiles = Directory.GetFiles(directoryPath, "*.dcm");
+            var dicomFiles = selectedFiles != null
+                ? selectedFiles.Where(File.Exists).ToArray()
+                : Directory.GetFiles(directoryPath, "*.dcm");
+
             if (dicomFiles.Length == 0)
-                throw new FileNotFoundException("No DICOM files found in the directory.");
+                throw new FileNotFoundException("Aucun fichier DICOM exploitable n'a été trouvé.");
+
             return dicomFiles;
         }
 
-        /// <summary>
-        /// Loads just the global view (first file) to get metadata
-        /// </summary>
         public void LoadGlobalView()
         {
             var dicomFiles = GetValidatedDicomFiles();
@@ -45,9 +69,6 @@ namespace DeepBridgeWindowsApp.DICOM
             GlobalView = new DicomMetadata(firstDicom);
         }
 
-        /// <summary>
-        /// Loads all DICOM files in batches to reduce memory usage
-        /// </summary>
         public void LoadAllFiles()
         {
             var stopwatch = Stopwatch.StartNew();
@@ -55,69 +76,73 @@ namespace DeepBridgeWindowsApp.DICOM
             var dicomFiles = GetValidatedDicomFiles();
             Console.WriteLine($"Found {dicomFiles.Length} DICOM files.");
 
-            // Load first file for global view
             var firstDicom = DICOMObject.Read(dicomFiles[0]);
             GlobalView = new DicomMetadata(firstDicom);
 
-            var seriesNumber = firstDicom.FindFirst(TagHelper.SeriesNumber).DData.ToString();
-            
-            // Preprocess file list to get location information
             Console.WriteLine("Prétraitement des fichiers DICOM...");
-            var fileInfo = new List<(string FilePath, double SliceLocation)>();
+            var fileInfo = new List<(string FilePath, double SliceLocation, int SourceIndex)>();
             
-            foreach (var file in dicomFiles)
+            for (int sourceIndex = 0; sourceIndex < dicomFiles.Length; sourceIndex++)
             {
-                // Read just the headers to avoid loading entire pixel data in memory
-                var dcm = DICOMObject.Read(file, readPixelData: false);
-                var sliceLocation = Convert.ToDouble(dcm.FindFirst(TagHelper.SliceLocation)?.DData ?? 0);
-                fileInfo.Add((file, sliceLocation));
-                
-                // Force cleanup
-                dcm = null;
-                GC.Collect();
+                var file = dicomFiles[sourceIndex];
+                var dcm = DICOMObject.Read(file);
+                var sliceLocation = TryReadSliceLocation(dcm, out double location)
+                    ? location
+                    : double.NaN;
+                fileInfo.Add((file, sliceLocation, sourceIndex));
             }
             
-            // Sort files by slice location
-            var sortedFiles = fileInfo.OrderBy(f => f.SliceLocation).Select(f => f.FilePath).ToArray();
+            var sortedFiles = fileInfo
+                .OrderBy(f => double.IsNaN(f.SliceLocation) ? 1 : 0)
+                .ThenBy(f => f.SliceLocation)
+                .ThenBy(f => f.SourceIndex)
+                .Select(f => f.FilePath)
+                .ToArray();
             
-            // Prepare final slices array
             Slices = new DicomMetadata[sortedFiles.Length];
             
-            // Load in batches to reduce memory usage
             for (int batchStart = 0; batchStart < sortedFiles.Length; batchStart += BATCH_LOAD_SIZE)
             {
                 int batchSize = Math.Min(BATCH_LOAD_SIZE, sortedFiles.Length - batchStart);
                 Console.WriteLine($"Chargement du lot {batchStart / BATCH_LOAD_SIZE + 1}/{(sortedFiles.Length + BATCH_LOAD_SIZE - 1) / BATCH_LOAD_SIZE}...");
                 
-                // Load this batch
                 for (int i = 0; i < batchSize; i++)
                 {
                     int currentIndex = batchStart + i;
                     var dicomObject = DICOMObject.Read(sortedFiles[currentIndex]);
-                    var currentSeriesNumber = dicomObject.FindFirst(TagHelper.SeriesNumber).DData.ToString();
-                    
-                    if (currentSeriesNumber != seriesNumber)
-                    {
-                        throw new InvalidOperationException("All DICOM files must be part of the same series.");
-                    }
-                    
-                    // Create metadata - this will cache pixel data to disk and free memory
                     Slices[currentIndex] = new DicomMetadata(dicomObject);
-                    
-                    // Force memory cleanup
-                    dicomObject = null;
-                    GC.Collect();
                 }
+                
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
             }
             
             stopwatch.Stop();
             Console.WriteLine($"Chargement terminé en {stopwatch.ElapsedMilliseconds/1000.0:F1} secondes");
             Console.WriteLine($"Consommation mémoire après chargement: {GC.GetTotalMemory(true) / (1024*1024)} MB");
         }
+
+        private static bool TryReadSliceLocation(DICOMObject dicomObject, out double value)
+        {
+            object rawValue = dicomObject.FindFirst(TagHelper.SliceLocation)?.DData;
+            if (rawValue is IConvertible convertible)
+            {
+                try
+                {
+                    value = convertible.ToDouble(System.Globalization.CultureInfo.InvariantCulture);
+                    return true;
+                }
+                catch
+                {
+                }
+            }
+
+            value = 0;
+            return false;
+        }
         
         public void Dispose()
         {
-            // Clean up slices
             if (Slices != null)
             {
                 foreach (var slice in Slices)
@@ -127,11 +152,9 @@ namespace DeepBridgeWindowsApp.DICOM
                 Slices = null;
             }
             
-            // Clean up global view
             GlobalView?.Dispose();
             GlobalView = null;
             
-            // Force garbage collection
             GC.Collect();
         }
     }

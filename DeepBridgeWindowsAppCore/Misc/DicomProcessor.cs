@@ -25,8 +25,6 @@ namespace DeepBridgeWindowsApp
                 Console.WriteLine($"Loading DICOM from: {dicomPath}");
                 var dicomFile = DICOMObject.Read(dicomPath);
                 ProcessDicomFile(dicomFile);
-                //DisplayImage(dicomFile);
-                //ProcessDicomImage(dicomFile);
             }
             catch (Exception ex)
             {
@@ -36,7 +34,6 @@ namespace DeepBridgeWindowsApp
 
         private void ProcessDicomFile(DICOMObject dicomFile)
         {
-            // Read and display metadata
             var patientID = dicomFile.FindFirst(TagHelper.PatientID)?.DData.ToString();
             var patientName = dicomFile.FindFirst(TagHelper.PatientName)?.DData.ToString();
             var patientSex = dicomFile.FindFirst(TagHelper.PatientSex)?.DData.ToString();
@@ -46,7 +43,6 @@ namespace DeepBridgeWindowsApp
             var windowCenter = dicomFile.FindFirst(TagHelper.WindowCenter)?.DData.ToString();
             var windowWidth = dicomFile.FindFirst(TagHelper.WindowWidth)?.DData.ToString();
 
-            // Print metadata to console
             Console.WriteLine($"Patient ID: {patientID}");
             Console.WriteLine($"Patient Name: {patientName}");
             Console.WriteLine($"Patient Sex: {patientSex}");
@@ -62,7 +58,6 @@ namespace DeepBridgeWindowsApp
         {
             try
             {
-                // Get all necessary DICOM parameters
                 string photo = dicomFile.FindFirst(TagHelper.PhotometricInterpretation).DData.ToString();
                 ushort bitsAllocated = (ushort)dicomFile.FindFirst(TagHelper.BitsAllocated).DData;
                 ushort highBit = (ushort)dicomFile.FindFirst(TagHelper.HighBit).DData;
@@ -85,29 +80,24 @@ namespace DeepBridgeWindowsApp
                     return;
                 }
 
-                // Process pixel data
-                byte[] outPixelData = new byte[rows * columns * 4]; // RGBA
+                byte[] outPixelData = new byte[rows * columns * 4];
                 ushort mask = (ushort)(ushort.MaxValue >> (bitsAllocated - bitsStored));
                 double maxval = Math.Pow(2, bitsStored);
                 int index = 0;
 
                 for (int i = 0; i < pixelData.Count; i += 2)
                 {
-                    // Combine bytes into 16-bit pixel value
                     ushort gray = (ushort)((ushort)(pixelData[i]) + (ushort)(pixelData[i + 1] << 8));
-                    double valgray = gray & mask; // Remove unused bits
+                    double valgray = gray & mask;
 
-                    // Handle signed pixels
                     if (pixelRepresentation == 1)
                     {
                         if (valgray > (maxval / 2))
                             valgray = (valgray - maxval);
                     }
 
-                    // Apply modality LUT
                     valgray = slope * valgray + intercept;
 
-                    // Apply window/level
                     double half = ((window - 1) / 2.0) - 0.5;
                     if (valgray <= level - half)
                         valgray = 0;
@@ -116,16 +106,14 @@ namespace DeepBridgeWindowsApp
                     else
                         valgray = ((valgray - (level - 0.5)) / (window - 1) + 0.5) * 255;
 
-                    // Set RGBA values
-                    outPixelData[index] = (byte)valgray;     // B
-                    outPixelData[index + 1] = (byte)valgray; // G
-                    outPixelData[index + 2] = (byte)valgray; // R
-                    outPixelData[index + 3] = 255;           // A
+                    outPixelData[index] = (byte)valgray;
+                    outPixelData[index + 1] = (byte)valgray;
+                    outPixelData[index + 2] = (byte)valgray;
+                    outPixelData[index + 3] = 255;
 
                     index += 4;
                 }
 
-                // Create and display image
                 Image image = ImageFromRawBgraArray(outPixelData, columns, rows);
 
                 Form form = new Form
@@ -157,7 +145,6 @@ namespace DeepBridgeWindowsApp
             var photo = dicomFile.FindFirst(TagHelper.PhotometricInterpretation).DData.ToString();
             Console.WriteLine($"Photo: {photo}");
 
-            // Read and display metadata
             var patientID = dicomFile.FindFirst(TagHelper.PatientID)?.DData.ToString();
             var patientName = dicomFile.FindFirst(TagHelper.PatientName)?.DData.ToString();
             var patientSex = dicomFile.FindFirst(TagHelper.PatientSex)?.DData.ToString();
@@ -174,10 +161,8 @@ namespace DeepBridgeWindowsApp
 
         private void ShowDicomImage(byte[] pixelData, int columns, int rows)
         {
-            // Convert raw BGRA pixel data to an Image
             var image = ImageFromRawBgraArray(pixelData, columns, rows);
 
-            // Create a new form to display the image
             var form = new Form
             {
                 Text = "DICOM Viewer",
@@ -197,7 +182,6 @@ namespace DeepBridgeWindowsApp
 
         private static Image ImageFromRawBgraArray(byte[] pixelData, int width, int height)
         {
-            // Create a Bitmap object from raw BGRA pixel data
             var bitmap = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             var rect = new Rectangle(0, 0, width, height);
 

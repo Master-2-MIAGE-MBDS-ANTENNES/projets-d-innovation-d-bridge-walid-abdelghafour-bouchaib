@@ -1,0 +1,6 @@
+path: c:\Users\User\OneDrive\Bureau\projet PFA c# cuda\IADetectionCarotide\dataset_seg
+train: images/train
+val: images/val
+
+names:
+  0: carotide

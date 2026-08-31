@@ -1,457 +1,364 @@
-<div align="center">
+# 🏥 DeepBridge — Plateforme d'Analyse des Carotides par IA
 
-#  **Projet d'innovation**  
-### *Deepbridge - l'assistant de soin*  
-#### MASTER 2 MBDS 
+Plateforme médicale intelligente pour la **détection**, **segmentation** et **analyse de sténose** des artères carotides à partir d'images DICOM, avec **recommandation thérapeutique automatisée** basée sur les guidelines ESC/ESVS 2023 et AHA/ASA 2021.
+
+> **📄 Note Importante :** Ce `README.md` se concentre sur le **guide d'installation et de déploiement technique** pour pouvoir lancer le projet à 100%. 
+> Pour consulter les détails théoriques, l'architecture complète, l'état de l'art et les fonctionnalités cliniques, veuillez vous référer au rapport du projet : **[RAPPORT_TPI_DEEPBRIDGE.pdf](./RAPPORT_TPI_DEEPBRIDGE.pdf)** situé à la racine du projet.
 
 ---
 
-**Date :** 25 mars 2025  
-**Membres :**  
-- CANAVAGGIO Thibault  
-- LAFAIRE Dylan  
-- QUATELA Nicolas  
-- ROCAMORA Enzo  
+## 📋 Table des matières
 
-</div>
+- [Architecture du projet](#-architecture-du-projet)
+- [Prérequis](#-prérequis)
+- [Installation complète](#-installation-complète)
+  - [1. Cloner le dépôt](#1-cloner-le-dépôt)
+  - [2. Serveur API Python](#2-serveur-api-python-api_server)
+  - [3. Application C# Windows](#3-application-c-windows)
+- [Lancement du projet](#-lancement-du-projet)
+- [Modules IA (entraînement)](#-modules-ia-entraînement)
+- [Structure du projet](#-structure-du-projet)
+- [Technologies utilisées](#-technologies-utilisées)
+- [Auteurs](#-auteurs)
 
-\newpage
+---
 
-# Sommaire
-1. [Introduction](#introduction)
-2. [Travaux antérieurs](#travaux-antérieurs)
-3. [Objectifs d'implémentation](#objectifs-dimplémentation)
-4. [Implémentation réalisée](#implémentation-réalisée)
-5. [Architecture technique](#architecture-technique)
-6. [Optimisations et performances](#optimisations-et-performances)
-7. [Recommandations pour développements futurs](#recommandations-pour-développements-futurs)
-8. [Conclusion](#conclusion)
-
-\newpage
-
-# Introduction
-
-DeepBridge est une application médicale dédiée à la visualisation avancée d'images DICOM. Cet outil permet aux professionnels de santé de visualiser des images médicales en 2D et 3D, ainsi que d'effectuer des coupes 2D dans des reconstructions volumiques 3D. 
-
-Notre projet s'est concentré sur l'optimisation des performances de cette application via l'implémentation d'accélération GPU utilisant la technologie CUDA. Cette documentation technique présente en détail notre approche, les technologies utilisées, et les résultats obtenus.
-
-\newpage
-
-# Travaux antérieurs
-
-L'application DeepBridge dans sa version initiale proposait déjà plusieurs fonctionnalités essentielles :
-
-## Visualisation DICOM 2D
-- Affichage d'images DICOM individuelles
-- Ajustement de fenêtrage (window/level) pour optimiser le contraste
-- Annotations et mesures basiques
-- Navigation entre les coupes d'une série
-
-## Reconstruction volumique 3D
-- Création de volumes 3D à partir de séries d'images DICOM
-- Visualisation volumétrique avec rotation et zoom
-- Rendu par projection d'intensité maximale (MIP)
-- Visualisation multiplanaire (MPR)
-
-## Extraction de coupes 2D à partir de volumes 3D
-- Création de coupes arbitraires dans n'importe quelle orientation
-- Rééchantillonnage en temps réel
-- Visualisation simultanée de plusieurs plans
-
-## Limitations identifiées
-Malgré ces fonctionnalités avancées, plusieurs limitations de performance ont été identifiées :
-
-- **Traitement des pixels DICOM** : opérations CPU-bound résultant en des temps de chargement lents
-- **Manipulation volumique 3D** : latence significative, particulièrement avec des ensembles de données volumineux
-- **Extraction de coupes 2D** : temps de traitement excessif pour les reconstructions multiplanaires
-- **Gestion mémoire** : utilisation inefficace de la RAM avec des études volumineuses
-- **Ajustements de fenêtrage** : rafraîchissement lent lors des changements interactifs de window/level
-
-## Architecture technique initiale
-L'application a été développée avec :
-- Framework .NET pour l'application Windows
-- EvilDICOM pour la gestion des fichiers DICOM
-- OpenTK pour le rendu 3D
-- Architecture monolithique avec traitement séquentiel des données
-
-\newpage
-
-# Objectifs d'implémentation
-
-Notre mission consistait à améliorer significativement les performances de l'application DeepBridge en implémentant une accélération GPU via CUDA. Les objectifs spécifiques étaient les suivants :
-
-## Objectif principal
-Réduire le temps de traitement des images DICOM et améliorer la réactivité de l'application lors de la manipulation d'ensembles de données volumineux.
-
-## Objectifs spécifiques
-
-### Traitement DICOM accéléré par GPU
-- Implémenter le traitement parallèle des données de pixels DICOM sur GPU
-- Accélérer les opérations de fenêtrage (window/level) par calcul GPU
-- Développer une architecture permettant le traitement par lots (batch processing)
-
-### Optimisation mémoire
-- Minimiser les transferts entre CPU et GPU
-- Mettre en place une gestion efficace de la VRAM
-- Implémenter des mécanismes de mise en cache intelligents
-
-### Intégration transparente
-- Maintenir la compatibilité avec l'architecture existante
-- Fournir un fallback CPU pour les systèmes sans GPU CUDA
-- Conserver toutes les fonctionnalités actuelles sans régression
-
-### Gestion du cycle de vie des ressources
-- Implémenter une libération contrôlée des ressources GPU
-- Gérer efficacement les pics de consommation mémoire
-- Optimiser l'initialisation du contexte CUDA
-
-## Contraintes techniques
-- Utilisation obligatoire de la bibliothèque ILGPU pour l'accélération CUDA en C#
-- Maintien de la compatibilité avec Windows 10/11
-- Conservation de la structure de projet existante
-- Optimisation pour les GPU NVIDIA de génération Pascal et supérieure
-
-\newpage
-
-# Implémentation réalisée
-
-Notre implémentation a abouti à une refonte majeure du pipeline de traitement des images DICOM, en exploitant pleinement les capacités de calcul parallèle des GPU NVIDIA via CUDA.
-
-## Processeurs CUDA développés
-
-### CudaProcessor
-Composant fondamental qui établit la communication avec le GPU et gère les opérations de base :
-- Initialisation du contexte CUDA et détection du matériel
-- Compilation et exécution des kernels de traitement d'image
-- Gestion des transferts mémoire entre CPU et GPU
-- Implémentation du traitement des pixels avec application de fenêtrage
-
-### CudaBatchProcessor
-Solution avancée pour le traitement par lots des images DICOM :
-- Préchargement des données en VRAM pour minimiser les transferts
-- Gestion de tampons persistants pour les tranches fréquemment utilisées
-- Allocation dynamique de mémoire GPU basée sur la disponibilité
-- Optimisation des lots de traitement pour maximiser l'utilisation du GPU
-
-### CudaDicomProcessor
-Processeur spécialisé pour les opérations DICOM avec fonctionnalités enrichies :
-- Support complet des métadonnées DICOM pour un rendu précis
-- Gestion avancée des représentations de pixels (signés/non-signés)
-- Application de transformations d'échelle (rescale slope/intercept)
-- Fallback automatique vers CPU si aucun GPU compatible n'est disponible
-
-## Intégration avec le pipeline DICOM existant
-
-### DicomImageProcessor
-Refonte du processeur d'images pour exploiter l'accélération GPU :
-- Utilisation transparente des processeurs CUDA
-- Mise en cache des images traitées pour éviter les retraitements
-- Gestion du cycle de vie des ressources GPU
-- Préchargement intelligent des tranches adjacentes
-
-## Optimisations algorithmiques
-
-### Traitement parallèle des pixels
-- Exécution simultanée du traitement sur des milliers de pixels
-- Exploitation optimisée des unités de calcul CUDA
-- Réduction drastique du temps de traitement des images volumineuses
-
-### Windowing GPU-accelerated
-- Calcul parallèle des transformations window/level
-- Mise à jour en temps réel lors des ajustements interactifs
-- Optimisation des opérations mathématiques pour GPU
-
-\newpage
-
-# Architecture technique
-
-L'architecture CUDA implémentée repose sur un modèle multi-couches qui optimise l'utilisation du GPU tout en s'intégrant harmonieusement avec l'application existante.
-
-## Composants architecturaux
-
-### Couche d'abstraction matérielle
-- **Context ILGPU** : Initialisation et configuration du contexte CUDA
-- **Accelerator** : Interface avec le matériel GPU sélectionné
-- **Kernels** : Fonctions compilées pour exécution sur GPU
-
-### Couche de traitement DICOM
-- **Pixel Processing** : Transformation des données brutes en valeurs RGBA
-- **Fenêtrage** : Application des transformations window/level
-- **Gestion des métadonnées** : Interprétation correcte des tags DICOM
-
-### Couche de gestion mémoire
-- **Memory Buffers** : Allocation et gestion des tampons GPU
-- **Persistent Storage** : Stockage optimisé des données fréquemment utilisées
-- **Cache Management** : Stratégies d'éviction et de préchargement
-
-### Couche d'intégration
-- **DicomImageProcessor** : Point d'entrée principal pour l'application
-- **Resource Lifecycle** : Gestion complète du cycle de vie des ressources GPU
-- **Callbacks** : Notifications des événements de traitement
-
-## Diagramme de flux de données
+## 🏗 Architecture du projet
 
 ```
-┌─────────────────┐      ┌───────────────────┐      ┌────────────────┐
-│  Fichier DICOM  │──────▶  DicomMetadata    │──────▶  Pixel Data    │
-└─────────────────┘      └───────────────────┘      └────────┬───────┘
-                                                             │
-┌─────────────────┐      ┌───────────────────┐              │
-│ DicomViewer UI  │◀─────▶ DicomImageProc.   │◀─────────────┘
-└────────┬────────┘      └─────────┬─────────┘
-         │                         │
-         │                         ▼
-┌────────▼────────┐      ┌───────────────────┐      ┌────────────────┐
-│ Window/Level    │─────▶│ CudaBatchProcessor│─────▶│ GPU Memory     │
-│ Adjustment      │      └─────────┬─────────┘      └────────┬───────┘
-└─────────────────┘                │                         │
-                                   ▼                         │
-                         ┌───────────────────┐              │
-                         │ CUDA Kernel Exec. │◀─────────────┘
-                         └─────────┬─────────┘
-                                   │
-                                   ▼
-                         ┌───────────────────┐      ┌────────────────┐
-                         │ Processed Results │─────▶│ Bitmap Cache   │
-                         └─────────┬─────────┘      └────────┬───────┘
-                                   │                         │
-                                   ▼                         │
-                         ┌───────────────────┐              │
-                         │ Rendering Engine  │◀─────────────┘
-                         └───────────────────┘
+┌──────────────────────────────────────────────────────────┐
+│              Application Windows (C# / .NET 8)           │
+│   ┌──────────┐  ┌──────────────┐  ┌──────────────────┐  │
+│   │ MainForm │  │DicomViewer   │  │  RenderDicomForm  │  │
+│   │ (Scan    │  │(Affichage    │  │  (Reconstruction  │  │
+│   │  DICOM)  │  │ + Analyse IA)│  │   3D OpenGL)      │  │
+│   └──────────┘  └──────┬───────┘  └──────────────────┘  │
+│                        │ HTTP                            │
+│         CUDA/ILGPU ────┤                                 │
+│         (GPU accel.)   │                                 │
+└────────────────────────┼─────────────────────────────────┘
+                         │
+                         ▼
+┌──────────────────────────────────────────────────────────┐
+│              API FastAPI (Python)                         │
+│   ┌─────────────┐  ┌────────────┐  ┌─────────────────┐  │
+│   │ /api/analyze │  │/api/stenosis│ │ /api/recommend  │  │
+│   │ (YOLOv8-Seg)│  │(NASCET/ECST)│ │(Thérapeutique)  │  │
+│   └─────────────┘  └────────────┘  └─────────────────┘  │
+└──────────────────────────────────────────────────────────┘
 ```
 
-## Technologies utilisées
+---
 
-- **ILGPU** : Framework d'accélération GPU pour .NET
-- **CUDA** : Plateforme de calcul parallèle NVIDIA
-- **EvilDICOM** : Bibliothèque de gestion DICOM
-- **.NET Framework** : Plateforme de développement
-- **OpenTK** : Bibliothèque de rendu 3D
+## ⚙ Prérequis
 
-\newpage
+### Système
+- **Windows 10/11** (64-bit)
+- **GPU NVIDIA** avec CUDA (recommandé, fonctionne en CPU mais plus lent)
 
-# Optimisations et performances
+### Logiciels requis
+| Logiciel | Version | Téléchargement |
+|----------|---------|----------------|
+| .NET SDK | 8.0+ | https://dotnet.microsoft.com/download/dotnet/8.0 |
+| Python | 3.10+ | https://www.python.org/downloads/ |
+| Git | 2.x+ | https://git-scm.com/downloads |
+| CUDA Toolkit | 11.8+ | https://developer.nvidia.com/cuda-downloads |
+| Visual Studio 2022 | (optionnel) | https://visualstudio.microsoft.com/ |
 
-L'implémentation CUDA a permis d'obtenir des gains de performance significatifs, mesurés selon plusieurs métriques.
+### Fichier modèle YOLOv8 (obligatoire)
 
-## Optimisations implémentées
-
-### Parallélisation massive
-- Exécution simultanée du traitement sur des milliers de threads GPU
-- Division optimale du travail pour maximiser l'utilisation des CUDA cores
-- Exploitation de la hiérarchie mémoire GPU (shared memory, registres)
-
-### Minimisation des transferts mémoire
-- Préchargement des tranches DICOM adjacentes
-- Persistance des données fréquemment utilisées en VRAM
-- Réutilisation des buffers pour éviter les allocations répétées
-
-### Optimisations algorithmiques
-- Utilisation de look-up tables pour les opérations coûteuses
-- Vectorisation des opérations mathématiques
-- Élimination des branchements conditionnels lorsque possible
-
-### Gestion intelligente des ressources
-- Libération dynamique des ressources inutilisées
-- Stratégie LRU (Least Recently Used) pour l'éviction du cache
-- Limite adaptative de consommation mémoire GPU
-
-## Mesures de performance
-
-### Temps de chargement
-| Taille étude | CPU (ms) | GPU (ms) | Accélération |
-|--------------|----------|----------|--------------|
-| Petit (50MB) | 450      | 45       | 10x          |
-| Moyen (500MB)| 3200     | 180      | 17.8x        |
-| Large (2GB)  | 12800    | 640      | 20x          |
-
-### Réactivité fenêtrage (window/level)
-| Taille image | CPU (ms) | GPU (ms) | Accélération |
-|--------------|----------|----------|--------------|
-| 512x512      | 120      | 8        | 15x          |
-| 1024x1024    | 380      | 15       | 25.3x        |
-| 2048x2048    | 1450     | 42       | 34.5x        |
-
-### Consommation mémoire
-| Scénario     | Sans optim. | Avec optim. | Réduction |
-|--------------|-------------|-------------|-----------|
-| Navigation   | 4.2 GB      | 1.8 GB      | 57.1%     |
-| Visualisation 3D | 8.5 GB  | 3.2 GB      | 62.4%     |
-| MPR          | 6.8 GB      | 2.5 GB      | 63.2%     |
-
-### Capacité de traitement
-| Métrique     | CPU        | GPU         | Amélioration |
-|--------------|------------|-------------|--------------|
-| FPS rendu 3D | 8-12       | 45-60       | 5x           |
-| Coupes/sec   | 3          | 42          | 14x          |
-| Séries simultanées | 2-3  | 8-10        | 4x           |
-
-\newpage
-
-# Optimisations spécifiques des kernels CUDA
-
-## Kernel de traitement des pixels
-
-Le cœur de notre implémentation repose sur un kernel CUDA hautement optimisé pour le traitement des pixels DICOM. Voici les principales optimisations réalisées :
-
-### Organisation des threads
-- Utilisation d'un modèle Index1D pour simplicité et performances
-- Traitement parallèle de chaque pixel indépendamment
-- Auto-groupement optimisé par le compilateur ILGPU
-
-### Traitement des données 16-bit
-- Lecture optimisée des valeurs de pixels 16-bit depuis les données brutes
-- Application efficace des masques de bits pour le bitsStored
-- Gestion correcte des représentations signées/non-signées
-
-### Transformation de valeurs
-- Application parallèle des coefficients rescaleSlope et rescaleIntercept
-- Calcul optimisé des valeurs normalisées pour le fenêtrage
-- Génération directe des composantes RGBA en un seul passage
-
-### Réduction des branchements
-- Minimisation des conditions if/else pour éviter la divergence de threads
-- Utilisation de techniques de calcul sans branchement quand possible
-- Regroupement des opérations mathématiques pour maximiser le débit
-
-```csharp
-private static void ProcessPixelKernel(
-    Index1D index,
-    ArrayView<byte> inputData,
-    ArrayView<byte> outputData,
-    int windowCenter,
-    int windowWidth,
-    int bitsStored,
-    int pixelRepresentation,
-    int bitsAllocated,
-    double rescaleSlope,
-    double rescaleIntercept)
-{
-    // Code optimisé pour traitement CUDA parallèle
-    // ...
-}
+Le modèle pré-entraîné `best.pt` doit être placé à cet emplacement :
+```
+IADetectionCarotide/runs/segment/runs_seg/carotid_seg/weights/best.pt
 ```
 
-## Batch Processing
+> ⚠️ Ce fichier n'est pas inclus dans le dépôt Git (trop volumineux). Contactez l'équipe pour l'obtenir ou ré-entraînez le modèle avec les scripts fournis dans `IADetectionCarotide/`.
 
-L'implémentation du traitement par lots permet de maximiser l'utilisation du GPU en traitant plusieurs tranches DICOM simultanément :
+---
 
-### Préchargement intelligent
-- Analyse prédictive des tranches susceptibles d'être visualisées
-- Chargement anticipé en VRAM pour éliminer la latence
-- Ordonnancement optimal des transferts mémoire
+## 🚀 Installation complète
 
-### Buffers persistants
-- Maintien des données fréquemment utilisées directement en VRAM
-- Identification unique des tranches via métadonnées DICOM
-- Stratégie d'éviction LRU pour gérer la pression mémoire
+### 1. Cloner le dépôt
 
-### Réutilisation des ressources
-- Allocation partagée des buffers de sortie
-- Dimensionnement dynamique basé sur les besoins réels
-- Libération contrôlée pour éviter la fragmentation mémoire
+```bash
+git clone https://github.com/Master-2-MIAGE-MBDS/projets-d-innovation-24-25-rocamora-quatela-lafaire-canavaggio.git
+cd projets-d-innovation-24-25-rocamora-quatela-lafaire-canavaggio
+```
 
-\newpage
+---
 
-# Recommandations pour développements futurs
+### 2. Serveur API Python (`api_server`)
 
-Bien que notre implémentation CUDA ait considérablement amélioré les performances de DeepBridge, plusieurs pistes d'amélioration ont été identifiées pour les développements futurs.
+Le serveur FastAPI fournit les endpoints d'IA (détection, segmentation, sténose, recommandation).
 
-## Rendu volumique accéléré
+#### a) Créer un environnement virtuel
 
-### Ray Casting GPU
-- Implémentation complète du ray casting sur GPU
-- Shaders CUDA pour le rendu volumique direct
-- Intégration avec des techniques de réduction de bruit
+```bash
+python -m venv .venv
+```
 
-### Rendu temps réel
-- Exploitation des RT Cores des GPU récents
-- Techniques d'échantillonnage adaptatif
-- Optimisation pour écrans haute résolution
+#### b) Activer l'environnement
 
-### Visualisation avancée
-- Transfer functions personnalisables
-- Segmentation interactive
-- Mesures volumétriques précises
+```powershell
+# PowerShell
+.\.venv\Scripts\Activate.ps1
 
-## Traitement d'image avancé
+# CMD
+.\.venv\Scripts\activate.bat
+```
 
-### Filtres et améliorations
-- Implémentation GPU de filtres médicaux standard (Gaussien, médian, etc.)
-- Réduction de bruit adaptative
-- Amélioration de contraste locale
+#### c) Installer les dépendances
 
-### Segmentation automatique
-- Algorithmes de segmentation basés sur CUDA
-- Apprentissage profond pour la détection de structures
-- Extraction automatique de régions d'intérêt
+```bash
+pip install -r api_server/requirements.txt
+```
 
-### Recalage d'images
-- Alignement GPU de séries temporelles
-- Fusion multimodale (IRM-CT, PET-CT)
-- Recalage élastique pour l'analyse de déformation
+#### d) Installer PyTorch avec support CUDA (recommandé)
 
-## Optimisations architecturales
+Si vous avez un GPU NVIDIA, installez PyTorch avec CUDA pour des performances optimales :
 
-### Pipeline asynchrone
-- Traitement complètement asynchrone des données
-- Préchargement intelligent basé sur les habitudes utilisateur
-- Parallélisation CPU-GPU pour les tâches mixtes
-- $
+```bash
+# CUDA 11.8
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu118
 
-### Multi-GPU
-- Support des configurations multi-GPU
-- Répartition dynamique de la charge
-- Isolation des contextes pour stabilité accrue
+# CUDA 12.1
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+```
 
-### Structures multi-résolution
-- Implémentation d'octrees pour les grands volumes
-- Chargement progressif basé sur le niveau de zoom
-- Compression avec pertes contrôlées pour économiser la VRAM
+Si vous n'avez pas de GPU :
+```bash
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+```
 
-## Outils de développement
+#### e) Lancer le serveur API
 
-### Profilage intégré
-- Outils de mesure de performance intégrés
-- Identification automatique des goulots d'étranglement
-- Optimisation adaptative basée sur le matériel disponible
+```bash
+uvicorn api_server.main:app --host 0.0.0.0 --port 8000 --reload
+```
 
-### Benchmarking
-- Suite de tests standardisée
-- Comparaison CPU vs GPU pour différentes opérations
-- Modèles prédictifs de performance
+✅ Le serveur est prêt quand vous voyez :
+```
+API prête sur http://0.0.0.0:8000
+Documentation Swagger: http://localhost:8000/docs
+```
 
-### Compatibilité élargie
-- Support des GPU AMD via OpenCL
-- Optimisations pour architecture ARM
-- Mode low-memory pour systèmes contraints
+#### f) Vérifier le fonctionnement
 
-\newpage
+Ouvrez dans votre navigateur : **http://localhost:8000/docs**
 
-# Conclusion
+Vous devriez voir la documentation Swagger interactive avec les endpoints :
+- `POST /api/analyze` — Analyse complète (détection + segmentation)
+- `POST /api/stenosis` — Calcul NASCET/ECST
+- `POST /api/recommend` — Recommandation thérapeutique
+- `GET /api/health` — État du serveur
 
-L'implémentation de l'accélération CUDA dans DeepBridge représente une avancée majeure pour cette application de visualisation médicale. Notre travail a permis de transformer un outil limité par ses performances en une solution réactive capable de gérer efficacement de grands volumes de données DICOM.
+---
 
-## Résultats clés
-- Accélération jusqu'à 34x pour certaines opérations critiques
-- Réduction significative de la consommation mémoire (>60%)
-- Fluidité accrue pour la visualisation 3D et MPR
-- Capacité de traitement simultané de multiples séries d'images
+### 3. Application C# Windows
 
-## Impacts pour les utilisateurs
-- Temps d'attente considérablement réduits
-- Possibilité d'analyser des études plus volumineuses
-- Interaction plus fluide avec les images médicales
-- Productivité améliorée pour les professionnels de santé
+L'application de bureau Windows permet de charger des dossiers DICOM, visualiser les images, lancer l'analyse IA et générer des rapports cliniques.
 
-## Aspects techniques notables
-- Architecture CUDA/ILGPU robuste et extensible
-- Gestion mémoire optimisée pour les ressources GPU
-- Intégration transparente avec le code existant
-- Fallback gracieux pour les systèmes sans GPU compatible
+#### a) Restaurer les dépendances NuGet
 
-Notre travail établit une base solide pour les développements futurs tout en apportant des bénéfices immédiats aux utilisateurs de DeepBridge. L'exploitation de la puissance des GPU modernes pour le traitement d'images médicales ouvre la voie à des fonctionnalités encore plus avancées qui pourront améliorer davantage la qualité des soins médicaux.
+```bash
+cd DeepBridgeWindowsAppCore
+dotnet restore
+```
 
+#### b) Compiler le projet
 
-Vous pouvez me contacter via discord : uncyzer (si vous n'arrivez pas à me joindre demander à M. Galli de vous donner mon discord)
+```bash
+dotnet build --configuration Release
+```
+
+#### c) Lancer l'application
+
+```bash
+dotnet run --configuration Release
+```
+
+> **Alternative avec Visual Studio 2022** : Ouvrez le fichier `DeepBridgeWindowsAppCore.csproj` dans Visual Studio et appuyez sur `F5`.
+
+---
+
+## 🎯 Lancement du projet
+
+Pour utiliser le projet complet, vous devez lancer **les deux composants** :
+
+### Étape 1 — Démarrer le serveur API (Terminal 1)
+
+```powershell
+cd "chemin/vers/le/projet"
+.\.venv\Scripts\Activate.ps1
+uvicorn api_server.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+### Étape 2 — Démarrer l'application C# (Terminal 2)
+
+```powershell
+cd "chemin/vers/le/projet/DeepBridgeWindowsAppCore"
+dotnet run
+```
+
+### Utilisation
+
+1. L'application s'ouvre avec **MainForm** — cliquez sur **Parcourir** pour sélectionner un dossier contenant des fichiers DICOM
+2. L'arborescence des séries DICOM s'affiche dans le panneau gauche
+3. Double-cliquez sur une série pour ouvrir le **DicomViewer**
+4. Dans le viewer, cliquez sur **Analyser (IA)** pour lancer la détection/segmentation des carotides
+5. Les résultats (bounding boxes, masques de segmentation) s'affichent sur l'image
+6. Cliquez sur **Rapport clinique** pour générer un rapport avec recommandation thérapeutique
+7. Utilisez le bouton **3D** pour visualiser la reconstruction volumétrique OpenGL
+
+---
+
+## 🧠 Modules IA (entraînement)
+
+Ces modules sont utilisés pour **entraîner** les modèles IA. Ils ne sont **pas nécessaires** pour utiliser l'application.
+
+### IADetectionCarotide — Détection & Segmentation YOLOv8
+
+```bash
+cd IADetectionCarotide
+pip install -r requirements.txt
+
+# Entraîner le modèle YOLOv8-Seg
+python train_yoloseg.py
+
+# Tester la détection
+python detect_carotide.py --source chemin/vers/image.png
+```
+
+### IACarotideU-Net — Segmentation U-Net (module alternatif)
+
+```bash
+cd IACarotideU-Net
+pip install -r requirements.txt
+
+# Entraîner le modèle U-Net
+cd imagesdata
+python carotid_segmentation_trainer.py
+
+# Prédire avec un modèle entraîné
+python u_net_predict.py
+```
+
+---
+
+## 📂 Structure du projet
+
+```
+📦 projet-deepbridge/
+│
+├── 📁 DeepBridgeWindowsAppCore/     ← Application C# Windows (.NET 8)
+│   ├── 📁 CUDA/                     ← Traitement GPU (ILGPU)
+│   │   ├── CudaBatchProcessor.cs
+│   │   ├── CudaDicomProcessor.cs
+│   │   └── CudaProcessor.cs
+│   ├── 📁 Dicom/                    ← Lecture & gestion DICOM
+│   │   ├── CarotidApiClient.cs      ← Client HTTP vers l'API Python
+│   │   ├── Dicom3D.cs               ← Reconstruction 3D
+│   │   ├── DicomDisplayManager.cs
+│   │   ├── DicomImageProcessor.cs
+│   │   ├── DicomObject.cs
+│   │   ├── DicomReader.cs
+│   │   └── FoDicomFolderScanner.cs
+│   ├── 📁 UI/                       ← Thème visuel
+│   │   └── UiTheme.cs
+│   ├── 📁 Utils/                    ← Utilitaires
+│   │   ├── CoreExtension.cs
+│   │   └── CsvPatientDataProvider.cs
+│   ├── MainForm.cs                  ← Écran principal (scan dossiers)
+│   ├── DicomViewerForm.cs           ← Visualisateur DICOM + analyse IA
+│   ├── RenderDicomForm.cs           ← Rendu 3D OpenGL
+│   ├── ClinicalReportForm.cs        ← Rapport clinique
+│   ├── PatientContextForm.cs        ← Saisie contexte patient
+│   ├── Program.cs                   ← Point d'entrée
+│   └── DeepBridgeWindowsAppCore.csproj
+│
+├── 📁 api_server/                   ← API FastAPI (Python)
+│   ├── main.py                      ← Endpoints REST
+│   ├── config.py                    ← Configuration
+│   ├── models.py                    ← Wrapper YOLOv8
+│   ├── preprocessing.py             ← Prétraitement images
+│   ├── stenosis.py                  ← Calcul NASCET/ECST
+│   ├── recommender.py               ← Moteur de recommandation
+│   ├── schemas.py                   ← Modèles Pydantic
+│   └── requirements.txt
+│
+├── 📁 IADetectionCarotide/          ← Entraînement YOLOv8-Seg
+│   ├── train_yoloseg.py
+│   ├── detect_carotide.py
+│   ├── process_dicom.py
+│   ├── convert_annotations.py
+│   ├── convert_masks_to_yoloseg.py
+│   ├── runs/segment/.../best.pt     ← Poids du modèle (non Git)
+│   └── requirements.txt
+│
+├── 📁 IACarotideU-Net/              ← Entraînement U-Net
+│   ├── imagesdata/
+│   │   ├── carotid_segmentation_trainer.py
+│   │   ├── carotid_segmentation_model.py
+│   │   └── u_net_predict.py
+│   └── requirements.txt
+│
+├── 📁 resources/                    ← Données cliniques
+│   └── BaseCarotideAnonymisée.csv
+│
+├── .gitignore
+└── README.md
+```
+
+---
+
+## 🛠 Technologies utilisées
+
+### Application de bureau
+| Technologie | Usage |
+|-------------|-------|
+| **C# / .NET 8** | Langage et framework principal |
+| **Windows Forms** | Interface graphique |
+| **ILGPU** | Accélération GPU CUDA depuis C# |
+| **OpenTK 4.9** | Rendu 3D OpenGL |
+| **fo-dicom 5.2** | Lecture des fichiers DICOM |
+| **EvilDICOM 3.0** | Extraction des métadonnées DICOM |
+
+### API IA
+| Technologie | Usage |
+|-------------|-------|
+| **Python 3.10+** | Langage backend IA |
+| **FastAPI** | Framework API REST |
+| **YOLOv8-Seg** (Ultralytics) | Détection + segmentation des carotides |
+| **PyTorch** | Framework deep learning |
+| **OpenCV** | Traitement d'image |
+| **NumPy** | Calcul numérique |
+
+### Modèles IA entraînés
+| Modèle | Tâche |
+|--------|-------|
+| **YOLOv8-Seg** | Détection & segmentation des carotides (modèle principal) |
+| **U-Net** | Segmentation sémantique (modèle alternatif TensorFlow) |
+
+---
+
+## 🩺 Fonctionnalités cliniques
+
+- **Calcul automatique NASCET/ECST** — Scores de sténose standardisés
+- **Classification de sévérité** — Légère / Modérée / Sévère / Occlusion
+- **Recommandation thérapeutique** — Chirurgie (CEA/CAS) vs traitement médical
+- **Estimation des risques** — Taux de réussite, risque de complication, risque AVC à 5 ans
+- **Rapport clinique exportable** — Format texte structuré
+- **Reconstruction 3D** — Visualisation volumétrique des séries DICOM
+
+---
+
+## 👥 Auteurs et Membres du projet
+
+**Titre du rapport associé :** RAPPORT TPI DEEPBRIDGE
+
+**Membres de l'équipe :**
+- **ELMOBARAKY Abdelghafour**
+- **NAMIR Bouchaib**
+- **BOUGHEDDA Walid**
+
+*(Avec la contribution de l'équipe initiale : Rocamora, Quatela, Lafaire, Canavaggio - Master 2 MIAGE MBDS 2024-2025)*

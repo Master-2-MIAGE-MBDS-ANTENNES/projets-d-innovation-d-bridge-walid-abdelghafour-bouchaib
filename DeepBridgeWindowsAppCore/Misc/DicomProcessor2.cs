@@ -33,13 +33,11 @@ namespace DeepBridgeWindowsApp
 
         private void ProcessAndDisplayDicom(DICOMObject dicomFile)
         {
-            // Extract metadata
             var rows = Convert.ToInt32(dicomFile.FindFirst(TagHelper.Rows)?.DData ?? 0);
             var columns = Convert.ToInt32(dicomFile.FindFirst(TagHelper.Columns)?.DData ?? 0);
             var windowCenter = Convert.ToDouble(dicomFile.FindFirst(TagHelper.WindowCenter)?.DData ?? 40.0);
             var windowWidth = Convert.ToDouble(dicomFile.FindFirst(TagHelper.WindowWidth)?.DData ?? 400.0);
 
-            // Retrieve pixel data
             var pixelData = dicomFile.FindFirst(TagHelper.PixelData)?.DData_;
             if (pixelData == null)
             {
@@ -47,7 +45,6 @@ namespace DeepBridgeWindowsApp
                 return;
             }
 
-            // Convert pixel data to byte array
             var pixelDataArray = pixelData.Cast<byte>().ToArray();
             if (pixelDataArray.Length == 0)
             {
@@ -55,7 +52,6 @@ namespace DeepBridgeWindowsApp
                 return;
             }
 
-            // Process pixel data
             var bitmap = CreateBitmapFromPixelData(pixelDataArray, rows, columns, windowCenter, windowWidth);
 
             if (bitmap == null)
@@ -70,7 +66,6 @@ namespace DeepBridgeWindowsApp
                 Size = new Size(600, 600)
             };
 
-            // Display in PictureBox
             PictureBox pictureBox = new PictureBox
             {
                 Image = bitmap,
@@ -86,7 +81,6 @@ namespace DeepBridgeWindowsApp
         {
             Bitmap bitmap = new Bitmap(columns, rows, PixelFormat.Format8bppIndexed);
 
-            // Set grayscale palette
             var palette = bitmap.Palette;
             for (int i = 0; i < 256; i++)
             {

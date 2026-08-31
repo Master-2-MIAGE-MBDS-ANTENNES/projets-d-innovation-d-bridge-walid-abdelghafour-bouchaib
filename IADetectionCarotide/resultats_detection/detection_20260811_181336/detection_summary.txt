@@ -1,0 +1,7 @@
+Résumé des détections:
+====================
+Fichiers traités: 0
+Erreurs: 0
+Détections uniques: 0
+Détections doubles: 0
+
