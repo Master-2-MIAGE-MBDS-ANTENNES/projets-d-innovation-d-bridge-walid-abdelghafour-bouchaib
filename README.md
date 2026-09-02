@@ -3,7 +3,7 @@
 Plateforme médicale intelligente pour la **détection**, **segmentation** et **analyse de sténose** des artères carotides à partir d'images DICOM, avec **recommandation thérapeutique automatisée** basée sur les guidelines ESC/ESVS 2023 et AHA/ASA 2021.
 
 > **📄 Note Importante :** Ce `README.md` se concentre sur le **guide d'installation et de déploiement technique** pour pouvoir lancer le projet à 100%. 
-> Pour consulter les détails théoriques, l'architecture complète, l'état de l'art et les fonctionnalités cliniques, veuillez vous référer au rapport du projet : **[RAPPORT_TPI_DEEPBRIDGE.pdf](./RAPPORT_TPI_DEEPBRIDGE.pdf)** situé à la racine du projet.
+> Pour consulter les détails théoriques, l'architecture complète, l'état de l'art et les fonctionnalités cliniques, veuillez vous référer au rapport du projet : **[rapport_PFA.pdf](./rapport_PFA.pdf)** situé à la racine du projet.
 
 ---
 
